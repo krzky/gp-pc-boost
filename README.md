@@ -81,4 +81,6 @@ This project would not exist without the work of these open-source authors:
 
 ## License
 
-Licensed under the [MIT License](LICENSE). Full upstream license texts and copyright notices are preserved in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- **Source code:** Licensed under the [MIT License](LICENSE).
+- **Name, branding & official release binaries:** All rights reserved — reposting or redistributing official binaries/forks under the `gp-pc-boost` / `gp-taskbar` name on another repository or store without permission is prohibited. See [LICENSE-ASSETS.md](LICENSE-ASSETS.md).
+- **Upstream attribution:** Full upstream license texts and copyright notices are preserved in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
