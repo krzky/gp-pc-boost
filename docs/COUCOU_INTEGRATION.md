@@ -1,95 +1,157 @@
-# Coucou Companion Integration Guide (Self-Build & AI Prompt)
+# Coucou Companion — Complete Installation, Self-Signing & AI Feature Import Guide
 
 > **Upstream Credits & License Respect**
 >
 > **[Coucou](https://github.com/Louis-CFM/coucou)** is created by **Louis Raillé (`Louis-CFM`)**.
-> - Coucou's **source code** is licensed under the **MIT License** (`Copyright (c) 2026 Louis Raillé`).
-> - Per Coucou's [`LICENSE-ASSETS.md`](https://github.com/Louis-CFM/coucou/blob/main/LICENSE-ASSETS.md), the names **"Coucou"** and **"Mochi"**, the Mochi character/animations, app icons, and sounds remain **All Rights Reserved** to Louis Raillé and **may not be redistributed** as binaries or forks on GitHub Releases without written permission.
-> - However, `LICENSE-ASSETS.md` explicitly allows you to **"Build and run Coucou from this repository, for yourself, as it is."**
+> - **Source Code:** Licensed under the **MIT License** (`Copyright (c) 2026 Louis Raillé`).
+> - **Brand, Character & Assets:** Per Coucou's [`LICENSE-ASSETS.md`](https://github.com/Louis-CFM/coucou/blob/main/LICENSE-ASSETS.md), the names **"Coucou"** and **"Mochi"**, the Mochi character/expressions, app icons, and sounds remain **All Rights Reserved** to Louis Raillé and **must not be redistributed** as binaries or forks on GitHub Releases without written permission.
+> - **Personal Local Build Allowed:** `LICENSE-ASSETS.md` explicitly allows you to *"Build and run Coucou from this repository, for yourself, as it is."*
 >
-> Accordingly, `gp-pc-boost` ships **zero Coucou binaries, assets, or signing keys**. Instead, this guide documents the exact IPC protocol so **you (or any AI coding assistant)** can cleanly add `gp-taskbar` integration to your own local clone of `Louis-CFM/coucou` and sign it with a freshly generated local certificate on your PC.
+> Because we respect Louis Raillé's license 100%, `gp-pc-boost` ships **zero Coucou binaries, artwork, or signing keys**. Instead, this document gives you:
+> 1. Step-by-step instructions to install or build Coucou locally from upstream.
+> 2. A complete blueprint + **copy-paste AI prompt** to import **every single custom ability** into your own local clone.
+> 3. One-command **local self-signed certificate generation & MSIX installation** (zero shared keys or passwords).
 
 ---
 
-## Quick Copy-Paste Prompt for AI Coding Assistants
+## Part 1 — Installing Coucou on Windows
 
-Clone `https://github.com/Louis-CFM/coucou` locally, open it with your AI coding assistant, and paste:
+### Option A: Official Upstream Pre-Built Installer (Fastest)
+1. Go to **[Louis-CFM/coucou Releases](https://github.com/Louis-CFM/coucou/releases)** and download `Coucou-Windows-setup.exe`.
+2. Run the installer (per-user install, no admin required). If Windows SmartScreen appears, click **More info → Run anyway**.
+3. Launch `gp-taskbar.exe` — it detects Coucou automatically when running.
+
+### Option B: Clone & Build Locally (Required to Add Custom Features Below)
+#### Prerequisites
+- **Git** (`winget install Git.Git`)
+- **Rust toolchain** (`winget install Rustlang.Rustup`, MSVC `x86_64-pc-windows-msvc`)
+- **Node.js 20+** (`winget install OpenJS.NodeJS.LTS`)
+- **Visual Studio Build Tools 2022** (Desktop development with C++ + Windows 10/11 SDK for `makeappx.exe` & `signtool.exe`)
+
+#### Clone & Verify Baseline Build
+```powershell
+git clone https://github.com/Louis-CFM/coucou.git
+cd coucou\windows
+npm install
+npm run tauri build
+```
+
+---
+
+## Part 2 — Complete Catalog of Custom Abilities to Import
+
+Every custom ability built for the `gp-taskbar` + Coucou Windows setup is documented below so you (or your AI coding assistant) can recreate any or all of them cleanly on top of your local `Louis-CFM/coucou` clone:
+
+### 1. Native `gp-taskbar` Fused Capsule Integration (`island.rs`, `pipe.rs`, `island.ts`, `style.css`)
+- **Host Detection:** Find `gp-taskbar`'s message window via `FindWindowW("gp_taskbar_host", NULL)` (`gp_taskbar_active()`).
+- **Live Bounds Streaming (`WM_APP_COUCOU_RECT = WM_APP + 16`):**
+  - `wp = ((state as usize) << 32) | ((phys_h & 0xFFFF) << 16) | (phys_w & 0xFFFF)`
+  - `lp = ((phys_right as u32 as u64) << 32) | (phys_left as u32 as u64)`
+  - `state = 0` (collapsed/hidden) → `gp-taskbar` restores centered `[Search | Calendar | Mochi]`.
+  - `state = 1` (live horizontal pill, `h <= 68` logical px) → `gp-taskbar` wraps `[Search | <Live Coucou> | Calendar]` into ONE continuous rounded glass bar positioned strictly behind Coucou in Z-order.
+  - `state = 2` (full interactive panel, `h > 68` logical px) → `gp-taskbar` steps `TopCenter` aside cleanly.
+  - Deduplicate sends when `state` is unchanged and left/right moved `< 2px`.
+- **Named-Pipe Dock Commands (`pipe.rs`):** Handle newline-delimited JSON `{"taskbar_cmd": ...}` before hook dispatch:
+  - `dock_sync` / `dock_expand` / `dock_toggle` / `dock_show` with `edge: "bottom" | "top"`, `margin: 8`, `own_wake: bool` → emit `"taskbar-dock"` to webview (`Win12Split` uses `own_wake: false`; `UnifiedTop` docks bottom-center with `own_wake: true`; `UnifiedBottom` docks top-center with `own_wake: true`).
+  - `dock_hide` → emit `"taskbar-dock-hide"` (tucks pill when `gp-taskbar` Search or Gaming Mode activates).
+  - `dock_detach` → restore standalone island mode when `gp-taskbar` exits.
+- **Universal Pill Shape (`style.css`):** Keep the floating `8px` edge gap and all-4-corners-rounded glass pill shape across all 3 `gp-taskbar` layouts.
+
+### 2. Fullscreen Gaming Mode Guard (`gaming.rs`)
+- When `gp_taskbar_active()` is `true` and `SHQueryUserNotificationState()` returns `QUNS_BUSY`: verify the foreground window is genuinely borderless fullscreen (NOT `IsZoomed(fg)` and NOT `WS_CAPTION`, and covers `mi.rcMonitor`).
+- Prevents normal maximized desktop windows from falsely triggering Gaming Mode when `gp-taskbar` hides Explorer's `Shell_TrayWnd`, while keeping `QUNS_RUNNING_D3D_FULL_SCREEN` and `QUNS_PRESENTATION_MODE` instant and accurate.
+
+### 3. Multi-Agent Hook & Plugin Installer (`agents.rs`, `config_file.rs`, `settings/agents.ts`)
+- One-click safe hook installers for Claude Code, Antigravity, Codex, OpenCode, Cursor, Gemini CLI, etc.
+- Uses strict JSON/config reading, pre-write diff preview, fingerprint verification, dated backups, and atomic write (`config_file.rs`) so user configs are never corrupted.
+
+### 4. Antigravity Command Approval Gate (`agy_approvals.rs`, `agy_rules.rs`, `hook/src/main.rs`)
+- Reads Antigravity's own `command(...)` permission rules (`agy_rules.rs`).
+- When Antigravity's `PreToolUse` hook fires for a shell command with no rule (`Unknown`), relays `coucou_kind: "agy_pre_tool"` over the pipe and displays an **Allow / Deny / Reply in Terminal** card in the island.
+- Fail-safe: only an explicit click on **Allow** executes the command.
+
+### 5. Live Diff Viewer (`live_diff.rs`, `hook/src/diffcap.rs`, `src/core/diff.ts`, `src/views/diff.ts`)
+- Captures AI file edits in real time and renders syntax-clean inline diffs inside the island.
+- Clicking the jump icon opens the edited file directly in VS Code (or reveals it selected in File Explorer — never executing scripts directly).
+
+### 6. Claude Plan Usage Gauges (`plan_usage.rs`, `hook/src/statusline.rs`, `src/core/plan.ts`, `src/views/usage.ts`)
+- Installs `coucou-hook --statusline` to relay live Pro/Max `rate_limits` into island usage gauges while chaining cleanly with any previously configured status line (saved in `%USERPROFILE%\.coucou\statusline-previous.json`).
+
+### 7. Session Launcher (`launch.rs`, `src/core/launch.ts`, `src/views/launch.ts`)
+- Launch new Claude Code / AI sessions directly from the island.
+- Passes prompts safely via temporary prompt files in `%USERPROFILE%\.coucou\launch` (outside MSIX AppData virtualization) instead of fragile shell argument escaping.
+
+### 8. Universal Now-Playing Media Ticker & Cover Art (`media.rs`)
+- Event-driven Windows `GlobalSystemMediaTransportControls` (SMTC) listener on a dedicated `coucou-media` thread (zero polling timers).
+- Streams track title, artist, playback state, and base64 cover art to the island ticker for Spotify, YouTube Music, browsers, and any SMTC media player.
+
+### 9. Productivity Widgets (`widgets.rs`)
+- Built-in **Focus Timer (Pomodoro)**, **Water Reminder**, and persistent **To-Do List** (`todos.json`) with optional custom chimes and gentle island peeks.
+
+### 10. System Indicators (`indicators.rs`)
+- Live **Battery %**, **Caps Lock**, **Keyboard Layout**, **Volume HUD** (rate-limited), and **Audio Output Device** indicator/switcher.
+
+### 11. Universal File Shelf & Explorer Drag-Drop (`shelf.rs`, `webview_drop.rs`, `src/views/session-drop.ts`)
+- Uses WebView2 native drop handling so files can be dragged from **every** Windows Explorer view (classic Downloads/Documents folders as well as WinUI Home/Recent).
+- Stores shelf items under `%USERPROFILE%\.coucou\shelf` (`shelf.json` + `files/<id>/<original-filename>`) so files keep their real names when dragged back out to Explorer, browsers, or AI chats. Folders are linked without copying.
+
+### 12. Opt-In Global Keyboard Shortcuts (`shortcuts.rs`, `src/island/shortcuts.ts`)
+- Dedicated `RegisterHotKey` thread supporting configurable `Ctrl+Alt+*` actions (off by default so it never conflicts with IDEs).
+
+### 13. Custom Sound Packs & Runtime Efficiency (`sounds.rs`, `reactions.rs`, `lib.rs`)
+- Drop custom `.wav`/`.mp3`/`.m4a` files into `%USERPROFILE%\.coucou\sounds` (or pick via Settings) to override built-in chimes.
+- Interactive Mochi reactions & widget cheers (`reactions.rs`).
+- Cap Tokio async runtime to `4` worker threads (instead of spawning 1 thread per logical CPU core) for minimal RAM & idle overhead.
+
+---
+
+## Part 3 — Copy-Paste Prompt for Any AI Coding Assistant
+
+Open your local clone of `https://github.com/Louis-CFM/coucou` in Claude Code, Antigravity, Cursor, or Codex and paste:
 
 ```text
-Apply the gp-taskbar Windows 12 integration spec from docs/COUCOU_INTEGRATION.md
-in https://github.com/krzky/gp-pc-boost to this local Coucou Windows codebase:
-1. Add gp_taskbar_host detection + WM_APP_COUCOU_RECT (WM_APP + 16) rect reporting in windows/src-tauri/src/island.rs.
-2. Handle taskbar_cmd JSON messages (dock_sync, dock_expand, dock_toggle, dock_show, dock_hide, dock_detach) in windows/src-tauri/src/pipe.rs.
-3. Keep the floating 8px all-4-corners-rounded pill style across all 3 gp-taskbar layouts (Win12Split fused own_wake=false; UnifiedTop bottom-center own_wake=true; UnifiedBottom top-center own_wake=true).
-4. Add the maximized-desktop-window guard in windows/src-tauri/src/gaming.rs so hiding Explorer's Shell_TrayWnd does not falsely trigger QUNS_BUSY gaming mode on normal maximized apps.
-Do NOT commit any .pfx, .cer, or signing passwords.
+Read docs/COUCOU_INTEGRATION.md from https://github.com/krzky/gp-pc-boost and apply
+the requested Windows integration features to this local clone of Louis-CFM/coucou:
+
+1. Mandatory for gp-taskbar docking:
+   - Implement gp_taskbar_host detection + WM_APP_COUCOU_RECT (WM_APP + 16) bounds streaming in windows/src-tauri/src/island.rs.
+   - Handle taskbar_cmd JSON commands (dock_sync, dock_expand, dock_toggle, dock_show, dock_hide, dock_detach) in windows/src-tauri/src/pipe.rs.
+   - Keep the floating 8px all-4-corners-rounded pill shape across Win12Split (own_wake=false), UnifiedTop (bottom-center, own_wake=true), and UnifiedBottom (top-center, own_wake=true).
+   - Add the maximized-desktop-window guard for QUNS_BUSY in windows/src-tauri/src/gaming.rs when gp_taskbar_active() is true.
+
+2. Optional abilities to also port/enable (pick all or only the ones you want):
+   - Multi-agent hook installers (agents.rs, config_file.rs)
+   - Antigravity PreToolUse command approval gate (agy_approvals.rs, agy_rules.rs)
+   - Live diff viewer (live_diff.rs, diffcap.rs)
+   - Claude plan usage gauges (plan_usage.rs, statusline.rs)
+   - Session launcher (launch.rs)
+   - Universal SMTC Now-Playing media ticker (media.rs)
+   - Focus timer, water reminder & to-do widgets (widgets.rs)
+   - System indicators: battery, Caps Lock, keyboard layout, volume, audio device (indicators.rs)
+   - Universal WebView2 file shelf drag-drop (shelf.rs, webview_drop.rs)
+   - Opt-in Ctrl+Alt global shortcuts (shortcuts.rs) & custom sounds folder (sounds.rs)
+   - Cap Tokio async runtime worker threads to 4.
+
+Security & license rules:
+- Never create or commit any .pfx, .cer, or signing password files inside the repo.
+- Keep all upstream MIT and LICENSE-ASSETS.md notices intact.
+- Verify with cargo test and npm run tauri build.
 ```
 
 ---
 
-## 1. Exact IPC Specification (`gp-taskbar` ↔ Coucou)
+## Part 4 — Auto-Generate Your Own Certificate & Install Locally (MSIX)
 
-### A. Detecting `gp-taskbar` (`windows/src-tauri/src/island.rs`)
-Find `gp-taskbar`'s hidden message host window by class name `"gp_taskbar_host"`:
-
-```rust
-pub fn gp_taskbar_active() -> bool {
-    !gp_taskbar_host_hwnd().0.is_null()
-}
-
-fn gp_taskbar_host_hwnd() -> HWND {
-    const CLS: &[u16] = &[
-        b'g' as u16, b'p' as u16, b'_' as u16, b't' as u16, b'a' as u16, b's' as u16,
-        b'k' as u16, b'b' as u16, b'a' as u16, b'r' as u16, b'_' as u16, b'h' as u16,
-        b'o' as u16, b's' as u16, b't' as u16, 0,
-    ];
-    unsafe { FindWindowW(PCWSTR(CLS.as_ptr()), PCWSTR::null()).unwrap_or(HWND(std::ptr::null_mut())) }
-}
-```
-
-### B. Streaming Live Bounds to `gp-taskbar` (`WM_APP + 16`)
-Whenever Coucou's island geometry or collapsed state changes, post `WM_APP_COUCOU_RECT = 0x8000 + 16` (`WM_APP + 16`) to `gp_taskbar_host`:
-
-| Field | Packing | Meaning |
-|---|---|---|
-| `state` | `wp >> 32` (`u8`) | `0` = hidden/collapsed (`gp-taskbar` restores `[Search \| Calendar \| Mochi]`)<br>`1` = live horizontal pill (`h <= 68` logical px — `gp-taskbar` fuses `[Search \| <Live Coucou> \| Calendar]` into one continuous rounded capsule behind Coucou)<br>`2` = full interactive panel (`h > 68` logical px — `gp-taskbar` steps `TopCenter` aside) |
-| `phys_w` | `wp & 0xFFFF` | Physical pixel width |
-| `phys_h` | `(wp >> 16) & 0xFFFF` | Physical pixel height |
-| `phys_left` | `(lp as u64 & 0xFFFF_FFFF) as u32 as i32` | Physical screen X left |
-| `phys_right` | `((lp as u64 >> 32) & 0xFFFF_FFFF) as u32 as i32` | Physical screen X right |
-
-Deduplicate consecutive sends when `state` is unchanged and both `phys_left` and `phys_right` moved `< 2px`.
-
-### C. Receiving Dock Commands over the Named Pipe (`windows/src-tauri/src/pipe.rs`)
-`gp-taskbar` sends newline-delimited JSON objects containing `"taskbar_cmd"` over Coucou's per-user named pipe:
-
-- `{"taskbar_cmd":"dock_sync","edge":"bottom"|"top","margin":8,"own_wake":false|true}`
-  - Sets docked mode (`1` = bottom-center floating 8px above monitor bottom; `2` = top-center floating 8px below monitor top).
-  - Emits `"taskbar-dock"` to the webview with `{ docked: true, edge, action: "sync", ownWake }`.
-  - When `own_wake == false` (`Win12Split`), `gp-taskbar` owns the edge hover strip and wakes the fused bar together; when `own_wake == true` (`UnifiedTop` / `UnifiedBottom`), Coucou sits on the free opposite edge and wakes itself on hover while keeping the same universal floating 8px all-4-corners-rounded pill shape.
-- `{"taskbar_cmd":"dock_expand","edge":...,"margin":8,"own_wake":...}` → opens/expands the docked pill.
-- `{"taskbar_cmd":"dock_toggle","edge":...,"margin":8,"own_wake":...}` → toggles the docked pill.
-- `{"taskbar_cmd":"dock_hide"}` → emits `"taskbar-dock-hide"` so Coucou tucks away cleanly (e.g. when `gp-taskbar` Search opens or fullscreen Gaming Mode engages).
-- `{"taskbar_cmd":"dock_detach"}` → resets `dock_mode = 0` and restores standalone island behavior when `gp-taskbar` exits.
-
-### D. Fullscreen Gaming Mode Guard (`windows/src-tauri/src/gaming.rs`)
-Because `gp-taskbar` hides Explorer's `Shell_TrayWnd`, Windows' `SHQueryUserNotificationState()` can return `QUNS_BUSY` for ordinary maximized desktop apps (browsers, IDEs). When `gp_taskbar_active()` is `true` and `state == QUNS_BUSY`, ignore `QUNS_BUSY` if the foreground window is maximized (`IsZoomed(fg)`) or has `WS_CAPTION`, or does not cover `mi.rcMonitor`. Keep `QUNS_RUNNING_D3D_FULL_SCREEN` and `QUNS_PRESENTATION_MODE` always active.
-
----
-
-## 2. Local Self-Signed Certificate & MSIX Install (Zero Shared Keys)
-
-Never commit or share `.pfx` private keys or passwords. Instead, generate a **fresh, local per-PC self-signed certificate** automatically when you install your locally built `.msix`:
+If you package your local build as an `.msix`, **never use someone else's certificate or store a `.pfx` in Git**. Run our zero-credentials installer script from `gp-pc-boost`:
 
 ```powershell
-# 1. Build your local Coucou Windows MSIX package inside your local clone, then run:
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-coucou-self-signed.ps1 `
     -MsixPath "C:\path\to\your\built\Coucou.msix"
 ```
 
-What [`scripts/setup-coucou-self-signed.ps1`](../scripts/setup-coucou-self-signed.ps1) does:
-1. Reads the `Publisher` identity directly from your local `.msix`'s `AppxManifest.xml` (or accepts `-Publisher "CN=..."`).
-2. Generates (or reuses on your machine only) a local `CodeSigningCert` in `Cert:\CurrentUser\My`.
-3. Trusts the public `.cer` locally (`Cert:\LocalMachine\TrustedPeople`) so Windows allows local MSIX sideloading.
-4. Signs the `.msix` using Windows SDK `signtool.exe` with an ephemeral random in-memory password and **deletes any temporary `.pfx` immediately after signing**.
-5. Installs the signed package via `Add-AppxPackage -ForceApplicationShutdown`.
+What happens automatically on your PC:
+1. Reads `Identity.Publisher` directly from your `.msix`'s `AppxManifest.xml`.
+2. Generates a fresh local per-PC `CodeSigningCert` in `Cert:\CurrentUser\My` (valid 3 years; reused automatically on future local rebuilds).
+3. Trusts the public `.cer` in `Cert:\LocalMachine\TrustedPeople` (prompts UAC once if not already trusted).
+4. Signs the `.msix` with SHA-256 via Windows SDK `signtool.exe` using a **one-time CSPRNG random password** and **immediately deletes the temporary `.pfx`**.
+5. Installs the package with `Add-AppxPackage -ForceApplicationShutdown`.

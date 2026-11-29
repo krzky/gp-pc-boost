@@ -1,8 +1,12 @@
 # gp-pc-boost
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Wiki](https://img.shields.io/badge/Docs-GitHub%20Wiki-blueviolet.svg)](https://github.com/krzky/gp-pc-boost/wiki)
+[![Latest Release](https://img.shields.io/github/v/release/krzky/gp-pc-boost)](https://github.com/krzky/gp-pc-boost/releases/latest)
 
 Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows PC performance/audit toolkit written in Rust & Win32/DWM — zero Electron/WebView runtime overhead, single standalone native executable.
+
+> Full documentation, step-by-step Coucou installation & AI import guide, and every feature walkthrough live in the **[GitHub Wiki](https://github.com/krzky/gp-pc-boost/wiki)** and [`docs/COUCOU_INTEGRATION.md`](docs/COUCOU_INTEGRATION.md).
 
 ## Features (`gp-taskbar`)
 
