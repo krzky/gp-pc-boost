@@ -1858,9 +1858,19 @@ pub unsafe fn paint_tooltip(surf: &mut Surface, text_ren: &TextRenderer, p: &Pal
 }
 
 #[derive(Clone)]
+pub struct PreviewEntry {
+    pub hwnd: HWND,
+    pub title: String,
+    pub active: bool,
+    pub minimized: bool,
+}
+
+#[derive(Clone)]
 pub struct PreviewCard {
     pub hwnd: HWND,
     pub title: String,
+    pub active: bool,
+    pub minimized: bool,
     pub card_rect: RECT,
     pub close_rect: RECT,
     pub thumb_rect: RECT,
@@ -1876,6 +1886,7 @@ pub enum PreviewHit {
 #[derive(Clone)]
 pub struct PreviewLayout {
     pub win_rect: RECT,
+    pub list_mode: bool,
     pub cards: Vec<PreviewCard>,
 }
 
@@ -1883,54 +1894,105 @@ pub fn compute_preview_layout(
     mon_rect: RECT,
     anchor_cx: i32,
     dock_rect: RECT,
-    entries: &[(HWND, String)],
+    entries: &[PreviewEntry],
     scale: f32,
 ) -> PreviewLayout {
     let s = |v: i32| sc(v, scale);
-    let count = entries.len().clamp(1, 5) as i32;
     let pad = s(8);
-    let gap = s(8);
-    let max_total = (mon_rect.right - mon_rect.left - s(24)).max(s(220));
-    let raw_cw = ((max_total - 2 * pad - (count - 1) * gap) / count).clamp(s(170), s(232));
-    let card_h = s(158);
-    let head_h = s(28);
-    let total_w = 2 * pad + count * raw_cw + (count - 1) * gap;
-    let total_h = 2 * pad + card_h;
+    let gap = s(6);
+    let count = entries.len().clamp(1, 32);
+    let mon_w = (mon_rect.right - mon_rect.left).max(s(320));
+    let mon_h = (mon_rect.bottom - mon_rect.top).max(s(320));
+    let max_total_w = (mon_w - s(24)).max(s(220));
+    let min_card_w = s(156);
+    let max_card_w = s(228);
+    let cols_per_row = ((max_total_w - 2 * pad + gap) / (min_card_w + gap)).clamp(1, 6) as usize;
+
+    // Native Windows 11 behavior: show live thumbnail cards in 1 row (up to cols_per_row) or 2 rows
+    // (up to 2 * cols_per_row, max 12), and seamlessly switch to a crisp compact vertical window
+    // list when an app has even more open windows so EVERY window is always reachable!
+    let max_grid_cards = (cols_per_row * 2).min(12);
+    let use_list = count > max_grid_cards || (count > cols_per_row && mon_h < s(480));
+
+    let (total_w, total_h, cards) = if use_list {
+        let row_h = s(32);
+        let row_gap = s(3);
+        let list_w = s(320).min(max_total_w);
+        let max_list_h = (mon_h - s(96)).max(row_h + 2 * pad);
+        let max_rows = ((max_list_h - 2 * pad + row_gap) / (row_h + row_gap)).clamp(1, 32) as usize;
+        let shown = count.min(max_rows);
+        let h = 2 * pad + shown as i32 * row_h + (shown as i32 - 1).max(0) * row_gap;
+        let mut cards = Vec::with_capacity(shown);
+        for (i, e) in entries.iter().take(shown).enumerate() {
+            let cy = pad + i as i32 * (row_h + row_gap);
+            let card_rect = RECT { left: pad, top: cy, right: list_w - pad, bottom: cy + row_h };
+            let close_rect = RECT {
+                left: card_rect.right - s(26),
+                top: cy + s(4),
+                right: card_rect.right - s(4),
+                bottom: cy + row_h - s(4),
+            };
+            cards.push(PreviewCard {
+                hwnd: e.hwnd,
+                title: e.title.clone(),
+                active: e.active,
+                minimized: e.minimized,
+                card_rect,
+                close_rect,
+                thumb_rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+            });
+        }
+        (list_w, h, cards)
+    } else {
+        let rows = if count <= cols_per_row { 1 } else { 2 };
+        let cols = if rows == 1 { count } else { count.div_ceil(2) };
+        let raw_cw = ((max_total_w - 2 * pad - (cols as i32 - 1) * gap) / cols as i32).clamp(min_card_w, max_card_w);
+        let card_h = if rows == 1 { s(156) } else { s(134) };
+        let head_h = s(28);
+        let w = 2 * pad + cols as i32 * raw_cw + (cols as i32 - 1) * gap;
+        let h = 2 * pad + rows as i32 * card_h + (rows as i32 - 1) * gap;
+        let mut cards = Vec::with_capacity(count);
+        for (i, e) in entries.iter().take(count).enumerate() {
+            let r_idx = i / cols;
+            let c_idx = i % cols;
+            let cx = pad + c_idx as i32 * (raw_cw + gap);
+            let cy = pad + r_idx as i32 * (card_h + gap);
+            let card_rect = RECT { left: cx, top: cy, right: cx + raw_cw, bottom: cy + card_h };
+            let close_rect = RECT {
+                left: cx + raw_cw - s(24),
+                top: cy + s(4),
+                right: cx + raw_cw - s(4),
+                bottom: cy + s(24),
+            };
+            let thumb_rect = RECT {
+                left: cx + s(6),
+                top: cy + head_h + s(2),
+                right: cx + raw_cw - s(6),
+                bottom: cy + card_h - s(6),
+            };
+            cards.push(PreviewCard {
+                hwnd: e.hwnd,
+                title: e.title.clone(),
+                active: e.active,
+                minimized: e.minimized,
+                card_rect,
+                close_rect,
+                thumb_rect,
+            });
+        }
+        (w, h, cards)
+    };
 
     let x = (anchor_cx - total_w / 2).clamp(mon_rect.left + s(8), (mon_rect.right - total_w - s(8)).max(mon_rect.left + s(8)));
     let y = if dock_rect.top < (mon_rect.top + mon_rect.bottom) / 2 {
-        dock_rect.bottom + s(8)
+        (dock_rect.bottom + s(4)).min((mon_rect.bottom - total_h - s(8)).max(mon_rect.top + s(8)))
     } else {
-        dock_rect.top - total_h - s(8)
+        (dock_rect.top - total_h - s(4)).max(mon_rect.top + s(8))
     };
 
-    let mut cards = Vec::with_capacity(count as usize);
-    for (i, (hw, title)) in entries.iter().take(5).enumerate() {
-        let cx = pad + i as i32 * (raw_cw + gap);
-        let cy = pad;
-        let card_rect = RECT { left: cx, top: cy, right: cx + raw_cw, bottom: cy + card_h };
-        let close_rect = RECT {
-            left: cx + raw_cw - s(24),
-            top: cy + s(4),
-            right: cx + raw_cw - s(4),
-            bottom: cy + s(24),
-        };
-        let thumb_rect = RECT {
-            left: cx + s(6),
-            top: cy + head_h + s(2),
-            right: cx + raw_cw - s(6),
-            bottom: cy + card_h - s(6),
-        };
-        cards.push(PreviewCard {
-            hwnd: *hw,
-            title: title.clone(),
-            card_rect,
-            close_rect,
-            thumb_rect,
-        });
-    }
     PreviewLayout {
         win_rect: RECT { left: x, top: y, right: x + total_w, bottom: y + total_h },
+        list_mode: use_list,
         cards,
     }
 }
@@ -1968,19 +2030,72 @@ pub unsafe fn paint_preview(
         let r = c.card_rect;
         let is_card_hot = matches!(hover, PreviewHit::Card(hi) | PreviewHit::Close(hi) if hi == i);
         let fill = if is_card_hot {
-            if p.is_light { 0xFFFA_FBFE } else { 0xFF27_2C3A }
+            if p.is_light { 0xFFFA_FBFE } else { 0xFF2A_3040 }
+        } else if c.active {
+            if p.is_light { 0xFFEE_F3FC } else { 0xFF25_2B3B }
         } else {
             card_bg
         };
-        surf.fill_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, 7.0 * scale, fill);
-        let border = if is_card_hot { p.accent } else { p.border_argb };
-        surf.stroke_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, 7.0 * scale, 1.0, border);
+        let rad = if lay.list_mode { 6.0 * scale } else { 7.0 * scale };
+        surf.fill_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, rad, fill);
+        let border = if is_card_hot || c.active { p.accent } else { p.border_argb };
+        surf.stroke_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, rad, 1.0, border);
+
+        if lay.list_mode {
+            // Compact Windows 11-style vertical window list row
+            if c.active {
+                surf.fill_round_rect(r.left + s(2), r.top + s(6), s(3).max(2), (r.bottom - r.top - s(12)).max(s(8)), 1.5 * scale, p.accent);
+            }
+            let mut tx = r.left + s(10);
+            if let Some(bmp) = icon_bmp {
+                let iy = r.top + ((r.bottom - r.top) - bmp.h).max(0) / 2;
+                surf.blit_icon(tx, iy, bmp, if c.minimized { 0.65 } else { 1.0 });
+                tx += bmp.w + s(8);
+            } else {
+                surf.fill_circle(tx as f32 + 5.0 * scale, ((r.top + r.bottom) / 2) as f32, 3.5 * scale, if c.active { p.accent } else { p.dim });
+                tx += s(14);
+            }
+            let label = if c.minimized {
+                format!("{}  ·  Minimized", c.title)
+            } else {
+                c.title.clone()
+            };
+            let tw = (c.close_rect.left - tx - s(4)).max(s(24));
+            text_ren.draw_text(
+                surf,
+                if c.active { FontSlot::SemiBold } else { FontSlot::Small },
+                &label,
+                tx as f32,
+                r.top as f32,
+                tw as f32,
+                (r.bottom - r.top) as f32,
+                if c.minimized { p.dim } else { p.text },
+                TextAlign::Left,
+            );
+            let cr = c.close_rect;
+            let close_hot = hover == PreviewHit::Close(i);
+            if close_hot {
+                surf.fill_round_rect(cr.left, cr.top, cr.right - cr.left, cr.bottom - cr.top, 4.0 * scale, 0xFFE8_1123);
+            }
+            text_ren.draw_text(
+                surf,
+                FontSlot::Small,
+                "×",
+                cr.left as f32,
+                cr.top as f32,
+                (cr.right - cr.left) as f32,
+                (cr.bottom - cr.top) as f32,
+                if close_hot { 0xFFFF_FFFF } else { p.dim },
+                TextAlign::Center,
+            );
+            continue;
+        }
 
         // Header: mini icon (or accent dot) + full window title + close X
         let mut tx = r.left + s(8);
         if let Some(bmp) = icon_bmp {
             let iy = r.top + (s(28) - bmp.h).max(0) / 2;
-            surf.blit_icon(tx, iy, bmp, 1.0);
+            surf.blit_icon(tx, iy, bmp, if c.minimized { 0.7 } else { 1.0 });
             tx += bmp.w + s(6);
         } else {
             surf.fill_circle(tx as f32 + 5.0 * scale, (r.top + s(14)) as f32, 3.5 * scale, p.accent);
@@ -1989,7 +2104,7 @@ pub unsafe fn paint_preview(
         let tw = (c.close_rect.left - tx - s(4)).max(s(24));
         text_ren.draw_text(
             surf,
-            FontSlot::Small,
+            if c.active { FontSlot::SemiBold } else { FontSlot::Small },
             &c.title,
             tx as f32,
             (r.top + s(2)) as f32,
@@ -2020,6 +2135,7 @@ pub unsafe fn paint_preview(
         // minimized or non-composited windows fall back cleanly to the app icon + title)
         let tr = c.thumb_rect;
         surf.fill_round_rect(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top, 5.0 * scale, well_bg);
+        let sub_text = if c.minimized { "Minimized" } else { c.title.as_str() };
         if let Some(bmp) = icon_bmp {
             let ix = tr.left + ((tr.right - tr.left) - bmp.w) / 2;
             let iy = tr.top + ((tr.bottom - tr.top) - bmp.h) / 2 - s(8);
@@ -2027,7 +2143,7 @@ pub unsafe fn paint_preview(
             text_ren.draw_text(
                 surf,
                 FontSlot::Small,
-                &c.title,
+                sub_text,
                 (tr.left + s(8)) as f32,
                 (iy + bmp.h + s(4)) as f32,
                 (tr.right - tr.left - s(16)).max(s(20)) as f32,
@@ -2039,7 +2155,7 @@ pub unsafe fn paint_preview(
             text_ren.draw_text(
                 surf,
                 FontSlot::Small,
-                &c.title,
+                sub_text,
                 (tr.left + s(8)) as f32,
                 tr.top as f32,
                 (tr.right - tr.left - s(16)).max(s(20)) as f32,
@@ -3333,5 +3449,40 @@ mod tests {
         assert!(tc.left + sr.right <= 742, "Search must sit left of Coucou bay");
         assert!(tc.left + comp.clock_rect.left >= 1178, "Calendar must move to the right of Coucou bay");
         assert!(comp.coucou_rect.is_none(), "Duplicate static Mochi button should hide while live Mochi pill occupies the bay");
+    }
+
+    #[test]
+    fn preview_layout_scales_from_single_row_to_grid_and_compact_list() {
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let dock = RECT { left: 400, top: 0, right: 1520, bottom: 36 };
+        let make = |n: usize| -> Vec<PreviewEntry> {
+            (0..n)
+                .map(|i| PreviewEntry {
+                    hwnd: (i + 1) as HWND,
+                    title: format!("Window #{i}"),
+                    active: i == 0,
+                    minimized: i % 3 == 2,
+                })
+                .collect()
+        };
+
+        // 4 windows -> 1 row of live thumbnail cards
+        let l4 = compute_preview_layout(mon, 960, dock, &make(4), 1.0);
+        assert!(!l4.list_mode);
+        assert_eq!(l4.cards.len(), 4);
+        assert!(l4.win_rect.left >= mon.left && l4.win_rect.right <= mon.right);
+
+        // 10 windows -> 2-row live thumbnail grid showing ALL 10 windows (never capped at 5!)
+        let l10 = compute_preview_layout(mon, 960, dock, &make(10), 1.0);
+        assert!(!l10.list_mode);
+        assert_eq!(l10.cards.len(), 10);
+        assert!(l10.win_rect.left >= mon.left && l10.win_rect.right <= mon.right);
+        assert!(l10.cards[5].card_rect.top > l10.cards[0].card_rect.bottom);
+
+        // 18 windows -> automatic compact vertical window list showing ALL 18 windows!
+        let l18 = compute_preview_layout(mon, 960, dock, &make(18), 1.0);
+        assert!(l18.list_mode);
+        assert_eq!(l18.cards.len(), 18);
+        assert!(l18.win_rect.bottom <= mon.bottom);
     }
 }

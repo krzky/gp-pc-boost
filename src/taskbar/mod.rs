@@ -44,8 +44,8 @@ use telemetry::{TelemetryState, spawn_poller};
 use tray::{CopyDataStruct, TrayManager, broadcast_taskbar_created, find_other_shell_tray};
 use ui::{
     CoucouHubAction, CoucouHubLayout, DragVisual, HitZone, MonitorLayout, Palette, PopupAction,
-    PreviewHit, PreviewLayout, SearchBarHit, SearchBarLayout, SearchPanelHit, SearchPanelLayout,
-    SurfaceKind, TrayFlyoutLayout, compute_coucou_hub_layout, compute_monitor_layout,
+    PreviewEntry, PreviewHit, PreviewLayout, SearchBarHit, SearchBarLayout, SearchPanelHit,
+    SearchPanelLayout, SurfaceKind, TrayFlyoutLayout, compute_coucou_hub_layout, compute_monitor_layout,
     compute_popup_layout, compute_preview_layout, compute_search_bar_layout,
     compute_search_panel_layout, compute_tray_flyout_layout, fluent_palette, hit_test,
     hit_test_coucou_hub, hit_test_popup, hit_test_preview, hit_test_search_bar,
@@ -58,7 +58,7 @@ use windows::{
     activate_or_toggle, apply_custom_order, bring_to_front, close_window_graceful,
     enumerate_monitors, filter_items_for_monitor, hide_all_stock_taskbars, input_language_status,
     launch_as_admin, launch_new_instance, launch_path, load_custom_order, load_pins,
-    pin_dropped_file, restore_all_stock_taskbars, save_custom_order, send_chord,
+    pin_dropped_file, resolve_top_owner, restore_all_stock_taskbars, save_custom_order, send_chord,
     show_app_context_menu, show_taskbar_context_menu, show_window_context_menu, wide, window_title,
 };
 use windows_sys::Win32::{
@@ -309,6 +309,8 @@ struct AppState {
     tip_last_closed_ms: u64,
 
     preview_open: bool,
+    preview_pinned: bool,
+    preview_toggle_close: bool,
     preview_mon: usize,
     preview_layout: Option<PreviewLayout>,
     preview_thumbs: Vec<isize>,
@@ -597,9 +599,10 @@ pub fn run() {
             hi,
             null(),
         );
-        // Non-layered WS_POPUP so DwmRegisterThumbnail composites live 60fps window previews cleanly
+        // Non-layered WS_POPUP so DwmRegisterThumbnail composites live 60fps window previews cleanly.
+        // Hover shows with SWP_NOACTIVATE (+ WM_MOUSEACTIVATE => MA_NOACTIVATE); click-pinned activates so Esc & click-outside dismiss cleanly.
         let h_preview = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             wide("gp_taskbar_preview").as_ptr(),
             wide("GP Preview").as_ptr(),
             WS_POPUP,
@@ -719,6 +722,8 @@ pub fn run() {
             tip_target: None,
             tip_last_closed_ms: 0,
             preview_open: false,
+            preview_pinned: false,
+            preview_toggle_close: false,
             preview_mon: 0,
             preview_layout: None,
             preview_thumbs: Vec::new(),
@@ -3124,8 +3129,10 @@ unsafe fn show_tooltip_safe(mon_idx: usize, kind: SurfaceKind, zone: HitZone) {
     }
 }
 
-unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize) {
+unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
     hide_tooltip_safe();
+    let fg = GetForegroundWindow();
+    let fg_root = resolve_top_owner(fg);
     let prep = with_app(|st| {
         if st.popup_open || st.drag.is_some_and(|d| d.active) {
             return None;
@@ -3138,12 +3145,14 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize) {
         if item.wins.is_empty() {
             return None;
         }
-        let mut entries: Vec<(HWND, String)> = Vec::new();
-        for &w in item.wins.iter().take(5) {
+        let mut entries: Vec<PreviewEntry> = Vec::new();
+        for &w in item.wins.iter().take(32) {
             if IsWindow(w) != 0 {
                 let t = window_title(w);
                 let title = if t.is_empty() { item.label.clone() } else { t };
-                entries.push((w, title));
+                let active = w == fg || (!fg_root.is_null() && w == fg_root);
+                let minimized = IsIconic(w) != 0;
+                entries.push(PreviewEntry { hwnd: w, title, active, minimized });
             }
         }
         if entries.is_empty() {
@@ -3158,6 +3167,8 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize) {
         st.preview_mon = mon_idx;
         st.preview_hover = PreviewHit::None;
         st.preview_open = true;
+        st.preview_pinned = pinned;
+        st.preview_toggle_close = false;
         Some((st.host_hwnd(), st.hwnd_preview, layout, old_thumbs))
     })
     .flatten();
@@ -3178,6 +3189,11 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize) {
         return;
     }
     let wr = layout.win_rect;
+    let swp_flags = if pinned {
+        SWP_SHOWWINDOW
+    } else {
+        SWP_NOACTIVATE | SWP_SHOWWINDOW
+    };
     SetWindowPos(
         hw,
         HWND_TOPMOST,
@@ -3185,41 +3201,46 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize) {
         wr.top,
         (wr.right - wr.left).max(1),
         (wr.bottom - wr.top).max(1),
-        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        swp_flags,
     );
+    if pinned {
+        bring_to_front(hw);
+    }
     InvalidateRect(hw, null(), 0);
 
     let mut new_thumbs = Vec::new();
-    for card in &layout.cards {
-        if IsIconic(card.hwnd) != 0 {
-            // Minimized windows don't render live DWM frames; let the recessed well show the crisp app icon
-            continue;
-        }
-        let mut hthumb: isize = 0;
-        if DwmRegisterThumbnail(hw, card.hwnd, &mut hthumb) == 0 && hthumb != 0 {
-            let mut src_sz = SIZE { cx: 0, cy: 0 };
-            let dest = if DwmQueryThumbnailSourceSize(hthumb, &mut src_sz) == 0 && src_sz.cx > 0 && src_sz.cy > 0 {
-                let avail_w = (card.thumb_rect.right - card.thumb_rect.left).max(1) as f32;
-                let avail_h = (card.thumb_rect.bottom - card.thumb_rect.top).max(1) as f32;
-                let k = (avail_w / src_sz.cx as f32).min(avail_h / src_sz.cy as f32).min(1.0);
-                let dw = (src_sz.cx as f32 * k).round().max(1.0) as i32;
-                let dh = (src_sz.cy as f32 * k).round().max(1.0) as i32;
-                let dx = card.thumb_rect.left + ((card.thumb_rect.right - card.thumb_rect.left) - dw) / 2;
-                let dy = card.thumb_rect.top + ((card.thumb_rect.bottom - card.thumb_rect.top) - dh) / 2;
-                RECT { left: dx, top: dy, right: dx + dw, bottom: dy + dh }
-            } else {
-                card.thumb_rect
-            };
-            let props = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                rcDestination: dest,
-                rcSource: RECT { left: 0, top: 0, right: 0, bottom: 0 },
-                opacity: 255,
-                fVisible: 1,
-                fSourceClientAreaOnly: 0,
-            };
-            let _ = DwmUpdateThumbnailProperties(hthumb, &props);
-            new_thumbs.push(hthumb);
+    if !layout.list_mode {
+        for card in &layout.cards {
+            if card.minimized || IsIconic(card.hwnd) != 0 {
+                // Minimized windows don't render live DWM frames; let the recessed well show the crisp app icon
+                continue;
+            }
+            let mut hthumb: isize = 0;
+            if DwmRegisterThumbnail(hw, card.hwnd, &mut hthumb) == 0 && hthumb != 0 {
+                let mut src_sz = SIZE { cx: 0, cy: 0 };
+                let dest = if DwmQueryThumbnailSourceSize(hthumb, &mut src_sz) == 0 && src_sz.cx > 0 && src_sz.cy > 0 {
+                    let avail_w = (card.thumb_rect.right - card.thumb_rect.left).max(1) as f32;
+                    let avail_h = (card.thumb_rect.bottom - card.thumb_rect.top).max(1) as f32;
+                    let k = (avail_w / src_sz.cx as f32).min(avail_h / src_sz.cy as f32).min(1.0);
+                    let dw = (src_sz.cx as f32 * k).round().max(1.0) as i32;
+                    let dh = (src_sz.cy as f32 * k).round().max(1.0) as i32;
+                    let dx = card.thumb_rect.left + ((card.thumb_rect.right - card.thumb_rect.left) - dw) / 2;
+                    let dy = card.thumb_rect.top + ((card.thumb_rect.bottom - card.thumb_rect.top) - dh) / 2;
+                    RECT { left: dx, top: dy, right: dx + dw, bottom: dy + dh }
+                } else {
+                    card.thumb_rect
+                };
+                let props = DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+                    rcDestination: dest,
+                    rcSource: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                    opacity: 255,
+                    fVisible: 1,
+                    fSourceClientAreaOnly: 0,
+                };
+                let _ = DwmUpdateThumbnailProperties(hthumb, &props);
+                new_thumbs.push(hthumb);
+            }
         }
     }
     with_app(|st| {
@@ -3232,6 +3253,7 @@ unsafe fn close_preview_safe() {
         let thumbs = std::mem::take(&mut st.preview_thumbs);
         let was_open = st.preview_open;
         st.preview_open = false;
+        st.preview_pinned = false;
         st.preview_hover = PreviewHit::None;
         st.preview_target = None;
         st.preview_layout = None;
@@ -5337,6 +5359,9 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TIMER_PREVIEW_SHOW => {
                     KillTimer(hwnd, TIMER_PREVIEW_SHOW);
                     let target = with_app(|st| {
+                        if st.preview_open && st.preview_pinned {
+                            return None;
+                        }
                         let (mi, ai) = st.preview_target?;
                         if st.hot == Some((mi, SurfaceKind::Dock, HitZone::App(ai))) {
                             Some((mi, ai))
@@ -5346,13 +5371,14 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     })
                     .flatten();
                     if let Some((mi, ai)) = target {
-                        show_preview_safe(mi, ai);
+                        show_preview_safe(mi, ai, false);
                     }
                 }
                 TIMER_PREVIEW_HIDE => {
                     KillTimer(hwnd, TIMER_PREVIEW_HIDE);
                     let keep = with_app(|st| {
-                        st.preview_tracking
+                        st.preview_pinned
+                            || st.preview_tracking
                             || matches!(st.hot, Some((_, SurfaceKind::Dock, HitZone::App(_))))
                     })
                     .unwrap_or(false);
@@ -5653,7 +5679,11 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         || GetTickCount64().saturating_sub(st.preview_last_closed_ms) < 350;
 
                     if z == HitZone::None {
-                        hover_act = HoverAct::HideAll;
+                        hover_act = if st.preview_pinned { HoverAct::None } else { HoverAct::HideAll };
+                    } else if st.preview_open && st.preview_pinned {
+                        // Keep a click-pinned multi-window picker open until user clicks a window,
+                        // clicks another app icon, presses Escape, or clicks outside.
+                        hover_act = HoverAct::None;
                     } else if st.cfg.show_previews
                         && kind == SurfaceKind::Dock
                         && let HitZone::App(ai) = z
@@ -5717,11 +5747,11 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         SetTimer(host, TIMER_TIP, 380, None);
                     }
                 }
-                HoverAct::PreviewNow(mi, ai) => show_preview_safe(mi, ai),
+                HoverAct::PreviewNow(mi, ai) => show_preview_safe(mi, ai, false),
                 HoverAct::PreviewDelay => {
                     hide_tooltip_safe();
                     if !host.is_null() {
-                        SetTimer(host, TIMER_PREVIEW_SHOW, 260, None);
+                        SetTimer(host, TIMER_PREVIEW_SHOW, 220, None);
                     }
                 }
             }
@@ -5746,7 +5776,14 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     st.pressed = None;
                     inv = true;
                 }
-                let ah = if st.cfg.autohide && !st.popup_open && !st.menu_open && !st.coucou_hub_open && !st.search_open {
+                let ah = if st.cfg.autohide
+                    && !st.popup_open
+                    && !st.menu_open
+                    && !st.preview_open
+                    && !st.start_menu_open
+                    && !st.coucou_hub_open
+                    && !st.search_open
+                {
                     st.host_hwnd()
                 } else {
                     null_mut()
@@ -5756,6 +5793,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     && st.cfg.status_autohide
                     && !st.popup_open
                     && !st.menu_open
+                    && !st.start_menu_open
                     && !st.coucou_hub_open
                     && !st.search_open
                 {
@@ -5763,7 +5801,11 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 } else {
                     null_mut()
                 };
-                let ph = if st.preview_open || st.preview_target.is_some() { st.host_hwnd() } else { null_mut() };
+                let ph = if (st.preview_open || st.preview_target.is_some()) && !st.preview_pinned {
+                    st.host_hwnd()
+                } else {
+                    null_mut()
+                };
                 (inv, ah, sh, ph)
             })
             .unwrap_or((false, null_mut(), null_mut(), null_mut()));
@@ -5773,7 +5815,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             if !preview_host.is_null() {
                 KillTimer(preview_host, TIMER_PREVIEW_SHOW);
-                SetTimer(preview_host, TIMER_PREVIEW_HIDE, 280, None);
+                SetTimer(preview_host, TIMER_PREVIEW_HIDE, 380, None);
             }
             if !autohide_host.is_null() {
                 SetTimer(autohide_host, TIMER_AUTOHIDE_HOLD, 650, None);
@@ -5796,8 +5838,8 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let mut scr_pt = POINT { x, y };
             ClientToScreen(hwnd, &mut scr_pt);
             hide_tooltip_safe();
-            close_preview_safe();
-            let capture = with_app(|st| {
+            let (capture, should_close_preview) = with_app(|st| {
+                st.preview_toggle_close = false;
                 if let Some((idx, kind)) = find_owner(st, hwnd) {
                     let z = hit_test(kind, &st.monitors[idx].lay, x, y, st.monitors[idx].items.len());
                     if z != HitZone::None {
@@ -5812,6 +5854,14 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                                 cur_idx: ai,
                                 active: false,
                             });
+                            let same_pinned =
+                                st.preview_open && st.preview_pinned && st.preview_target == Some((idx, ai));
+                            if same_pinned {
+                                st.preview_toggle_close = true;
+                                return (true, true);
+                            }
+                            let is_multi = st.monitors[idx].items.get(ai).is_some_and(|it| it.wins.len() > 1);
+                            return (true, !is_multi);
                         } else if kind == SurfaceKind::TopRight
                             && let HitZone::TrayIcon(slot) = z
                         {
@@ -5832,12 +5882,15 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                                 });
                             }
                         }
-                        return true;
+                        return (true, true);
                     }
                 }
-                false
+                (false, true)
             })
-            .unwrap_or(false);
+            .unwrap_or((false, true));
+            if should_close_preview {
+                close_preview_safe();
+            }
             if capture {
                 SetCapture(hwnd);
                 present_bar_hwnd_safe(hwnd);
@@ -5884,7 +5937,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 Start,
                 Search(usize),
                 TaskView,
-                App(AppItem),
+                App(usize, usize, AppItem, bool),
                 QuickSettings,
                 Clock,
                 ShowDesktop,
@@ -5938,7 +5991,15 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     HitZone::Start => ClickAct::Start,
                     HitZone::Search => ClickAct::Search(idx),
                     HitZone::TaskView => ClickAct::TaskView,
-                    HitZone::App(i) => st.monitors[idx].items.get(i).cloned().map_or(ClickAct::None, ClickAct::App),
+                    HitZone::App(i) => {
+                        let skip_toggle = st.preview_toggle_close;
+                        st.preview_toggle_close = false;
+                        st.monitors[idx]
+                            .items
+                            .get(i)
+                            .cloned()
+                            .map_or(ClickAct::None, |it| ClickAct::App(idx, i, it, skip_toggle))
+                    }
                     HitZone::Network | HitZone::Volume | HitZone::Battery => ClickAct::QuickSettings,
                     HitZone::Clock => ClickAct::Clock,
                     HitZone::ShowDesktop => ClickAct::ShowDesktop,
@@ -6054,17 +6115,30 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     close_coucou_hub_safe();
                     send_chord(&[0x5B, 0x09]);
                 }
-                ClickAct::App(item) => {
+                ClickAct::App(mon_idx, app_idx, item, skip_toggle) => {
                     close_popup_safe();
                     close_tray_fly_safe();
                     close_coucou_hub_safe();
                     let shift = GetKeyState(VK_SHIFT as i32) < 0;
                     let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                     if shift && ctrl {
+                        close_preview_safe();
                         launch_as_admin(&item);
                     } else if shift {
+                        close_preview_safe();
                         launch_new_instance(&item);
+                    } else if ctrl {
+                        // Native Windows 11 shortcut: Ctrl+Click cycles directly through open windows
+                        close_preview_safe();
+                        activate_or_toggle(&item);
+                    } else if item.wins.len() > 1 {
+                        // Native Windows 11 behavior: clicking an app icon with multiple open windows
+                        // toggles the pinned window list / thumbnail picker so every window is 1 click away!
+                        if !skip_toggle {
+                            show_preview_safe(mon_idx, app_idx, true);
+                        }
                     } else {
+                        close_preview_safe();
                         activate_or_toggle(&item);
                     }
                 }
@@ -6524,6 +6598,10 @@ unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
+        WM_MOUSEACTIVATE => {
+            let pinned = with_app(|st| st.preview_pinned).unwrap_or(false);
+            if pinned { MA_ACTIVATE as LRESULT } else { MA_NOACTIVATE as LRESULT }
+        }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
             let wdc = BeginPaint(hwnd, &mut ps);
@@ -6598,12 +6676,23 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let host = with_app(|st| {
                 st.preview_tracking = false;
                 st.preview_hover = PreviewHit::None;
-                st.host_hwnd()
+                if st.preview_pinned { null_mut() } else { st.host_hwnd() }
             })
             .unwrap_or(null_mut());
             InvalidateRect(hwnd, null(), 0);
             if !host.is_null() {
-                SetTimer(host, TIMER_PREVIEW_HIDE, 260, None);
+                SetTimer(host, TIMER_PREVIEW_HIDE, 380, None);
+            }
+            0
+        }
+        WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+            close_preview_safe();
+            0
+        }
+        WM_ACTIVATE if (wp & 0xFFFF) == 0 => {
+            let pinned = with_app(|st| st.preview_open && st.preview_pinned).unwrap_or(false);
+            if pinned {
+                close_preview_safe();
             }
             0
         }

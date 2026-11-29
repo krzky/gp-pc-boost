@@ -829,6 +829,30 @@ struct CollectCtx<'a> {
     own_pid: u32,
 }
 
+/// Pure Win32 Taskbar / Alt-Tab eligibility rule:
+/// - Must be visible, non-cloaked, and have a non-empty title.
+/// - `WS_EX_APPWINDOW` forces inclusion even if the window has a hidden owner or `WS_EX_TOOLWINDOW`.
+/// - Otherwise, owned windows and tool windows are excluded.
+pub fn is_taskbar_eligible_window(
+    visible: bool,
+    has_owner: bool,
+    ex_style: u32,
+    cloaked: u32,
+    has_title: bool,
+) -> bool {
+    if !visible || cloaked != 0 || !has_title {
+        return false;
+    }
+    let has_appwindow = (ex_style & WS_EX_APPWINDOW) != 0;
+    if has_owner && !has_appwindow {
+        return false;
+    }
+    if (ex_style & WS_EX_TOOLWINDOW) != 0 && !has_appwindow {
+        return false;
+    }
+    true
+}
+
 unsafe extern "system" fn collect_window(hwnd: HWND, lp: LPARAM) -> i32 {
     let ctx = &mut *(lp as *mut CollectCtx<'_>);
     let mut pid = 0u32;
@@ -836,20 +860,18 @@ unsafe extern "system" fn collect_window(hwnd: HWND, lp: LPARAM) -> i32 {
     if pid == ctx.own_pid {
         return 1;
     }
-    if IsWindowVisible(hwnd) == 0 || !GetWindow(hwnd, GW_OWNER).is_null() {
+    let visible = IsWindowVisible(hwnd) != 0;
+    if !visible {
         return 1;
     }
+    let has_owner = !GetWindow(hwnd, GW_OWNER).is_null();
     let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-    if (ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0 {
-        return 1;
-    }
     let mut cloaked = 0u32;
-    if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as *mut _, 4) == 0
-        && cloaked != 0
-    {
-        return 1;
+    if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as *mut _, 4) != 0 {
+        cloaked = 0;
     }
-    if GetWindowTextLengthW(hwnd) <= 0 {
+    let has_title = GetWindowTextLengthW(hwnd) > 0;
+    if !is_taskbar_eligible_window(visible, has_owner, ex, cloaked, has_title) {
         return 1;
     }
     ctx.out.push(hwnd);
@@ -1148,10 +1170,18 @@ pub unsafe fn show_app_context_menu(owner: HWND, screen_x: i32, screen_y: i32, i
     let has_wins = !item.wins.is_empty();
     let is_pinned = item.pin_lnk.is_some() || item.pin_aumid.is_some();
     if has_wins {
-        for (idx, &w) in item.wins.iter().take(6).enumerate() {
+        let fg = GetForegroundWindow();
+        let fg_root = resolve_top_owner(fg);
+        for (idx, &w) in item.wins.iter().take(32).enumerate() {
             let t = window_title(w);
             let label = if t.is_empty() { item.label.clone() } else { t };
-            AppendMenuW(menu, MF_STRING, 100 + idx, wide(&label).as_ptr());
+            let is_fg = w == fg || (!fg_root.is_null() && w == fg_root);
+            AppendMenuW(
+                menu,
+                MF_STRING | if is_fg { MF_CHECKED } else { 0 },
+                100 + idx,
+                wide(&label).as_ptr(),
+            );
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
@@ -1410,5 +1440,16 @@ mod tests {
             Some(("5319275A.51895FA4EA97F_cv1g1gvanyjgm".into(), "App".into()))
         );
         assert!(looks_like_aumid(r"C:\Program Files\foo!bar").is_none());
+    }
+
+    #[test]
+    fn taskbar_eligibility_includes_ws_ex_appwindow_even_when_owned() {
+        assert!(is_taskbar_eligible_window(true, false, 0, 0, true));
+        assert!(is_taskbar_eligible_window(true, true, WS_EX_APPWINDOW, 0, true));
+        assert!(!is_taskbar_eligible_window(true, true, 0, 0, true));
+        assert!(!is_taskbar_eligible_window(true, false, WS_EX_TOOLWINDOW, 0, true));
+        assert!(!is_taskbar_eligible_window(true, false, WS_EX_APPWINDOW, 2, true));
+        assert!(!is_taskbar_eligible_window(false, false, WS_EX_APPWINDOW, 0, true));
+        assert!(!is_taskbar_eligible_window(true, false, WS_EX_APPWINDOW, 0, false));
     }
 }
