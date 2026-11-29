@@ -8,6 +8,7 @@ use crate::taskbar::{
     search::{SearchKind, SearchResult, SearchScope},
     sys_prefs::SysPrefs,
     telemetry::TelemetrySnapshot,
+    vdesktop::VirtualDesktopState,
     windows::{AppItem, MonitorSpec},
 };
 use std::sync::Arc;
@@ -78,8 +79,6 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
         ThemePref::Light => true,
     };
     let accent = sys.accent_argb;
-    let accent_soft = tint_with_white(accent, if is_light { 0.10 } else { 0.28 });
-    let accent_deep = darken(accent, if is_light { 0.18 } else { 0.10 });
     let transparent = match cfg.glass {
         GlassPref::System => sys.transparency,
         GlassPref::Frosted => true,
@@ -98,7 +97,8 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
             press_pill: 0x2200_0000,
             active_pill: 0x2000_0000,
             accent,
-            start_tiles: [accent_soft, accent, accent, accent_deep],
+            // Authentic Windows 11/12 Fluent Blue logo gradient (never inherits red/warm system accents)
+            start_tiles: [0xFF33_B1FF, 0xFF00_78D4, 0xFF00_6CBE, 0xFF00_50A0],
             text: 0xFF16_181D,
             dim: 0xFF52_5866,
             divider: 0x1E00_0000,
@@ -118,7 +118,8 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
             press_pill: 0x2AFF_FFFF,
             active_pill: 0x28FF_FFFF,
             accent,
-            start_tiles: [accent_soft, accent, accent, accent_deep],
+            // Authentic Windows 11/12 Fluent Blue logo gradient
+            start_tiles: [0xFF60_CDFF, 0xFF28_A8EA, 0xFF00_78D4, 0xFF00_5FB8],
             text: 0xFFF6_F7FA,
             dim: 0xFFB8_BECD,
             divider: 0x24FF_FFFF,
@@ -127,22 +128,6 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
             warn: 0xFFFC_E100,
         }
     }
-}
-
-fn tint_with_white(argb: u32, t: f32) -> u32 {
-    let blend = |c: u32| (c as f32 + (255.0 - c as f32) * t).round().clamp(0.0, 255.0) as u32;
-    0xFF00_0000
-        | (blend((argb >> 16) & 0xFF) << 16)
-        | (blend((argb >> 8) & 0xFF) << 8)
-        | blend(argb & 0xFF)
-}
-
-fn darken(argb: u32, t: f32) -> u32 {
-    let scale = |c: u32| (c as f32 * (1.0 - t)).round().clamp(0.0, 255.0) as u32;
-    0xFF00_0000
-        | (scale((argb >> 16) & 0xFF) << 16)
-        | (scale((argb >> 8) & 0xFF) << 8)
-        | scale(argb & 0xFF)
 }
 
 #[inline]
@@ -1394,6 +1379,8 @@ pub unsafe fn paint_dock(
     icons: &IconCache,
     notify_hwnd: HWND,
     notify_msg: u32,
+    vd_active_1based: usize,
+    vd_count: usize,
     scale: f32,
 ) {
     surf.clear_island(8.0 * scale, p.acrylic_tint, p.border_argb, p.top_sheen);
@@ -1456,9 +1443,27 @@ pub unsafe fn paint_dock(
                     top as f32,
                     lay.btn_w as f32,
                     bh as f32,
-                    if is_hot { p.text } else { p.dim },
+                    if is_hot || vd_count > 1 { p.text } else { p.dim },
                     TextAlign::Center,
                 );
+                if vd_count > 1 {
+                    let bsz = s(12).max(11);
+                    let b_x = bx + lay.btn_w - bsz - s(1);
+                    let b_y = top + bh - bsz - s(1);
+                    surf.fill_round_rect(b_x, b_y, bsz, bsz, (bsz as f32) * 0.5, 0xFF00_78D4);
+                    let num = vd_active_1based.min(9).to_string();
+                    text_ren.draw_text(
+                        surf,
+                        FontSlot::Small,
+                        &num,
+                        b_x as f32,
+                        (b_y - s(1)) as f32,
+                        bsz as f32,
+                        (bsz + s(1)) as f32,
+                        0xFFFF_FFFF,
+                        TextAlign::Center,
+                    );
+                }
             }
             _ => {}
         }
@@ -3378,6 +3383,283 @@ pub unsafe fn paint_search_panel(
     );
 }
 
+#[derive(Clone)]
+pub struct VDesktopCard {
+    pub index: usize,
+    pub name: String,
+    pub active: bool,
+    pub card_rect: RECT,
+    pub close_rect: Option<RECT>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VDesktopHit {
+    None,
+    TaskView,
+    Desktop(usize),
+    CloseDesktop(usize),
+    NewDesktop,
+}
+
+#[derive(Clone)]
+pub struct VDesktopLayout {
+    pub win_rect: RECT,
+    pub header_rect: RECT,
+    pub taskview_btn: RECT,
+    pub cards: Vec<VDesktopCard>,
+    pub new_btn: RECT,
+}
+
+pub fn compute_vdesktop_layout(
+    mon_rect: RECT,
+    anchor_cx: i32,
+    dock_rect: RECT,
+    vd: &VirtualDesktopState,
+    scale: f32,
+) -> VDesktopLayout {
+    let s = |v: i32| sc(v, scale);
+    let pad = s(10);
+    let gap = s(8);
+    let head_h = s(28);
+    let card_w = s(126);
+    let card_h = s(64);
+    let can_close = vd.desktops.len() > 1;
+    let total_tiles = vd.desktops.len().clamp(1, 10) + 1; // desktops + "+ New desktop"
+    let max_cols = (((mon_rect.right - mon_rect.left - s(24)) - 2 * pad + gap) / (card_w + gap)).clamp(2, 5) as usize;
+    let cols = total_tiles.min(max_cols);
+    let rows = total_tiles.div_ceil(cols);
+
+    let total_w = (2 * pad + cols as i32 * card_w + (cols as i32 - 1) * gap).max(s(280));
+    let total_h = pad + head_h + s(8) + rows as i32 * card_h + (rows as i32 - 1) * gap + pad;
+
+    let header_rect = RECT { left: pad, top: pad, right: total_w - pad, bottom: pad + head_h };
+    let tv_w = s(112);
+    let taskview_btn = RECT {
+        left: total_w - pad - tv_w,
+        top: pad + s(2),
+        right: total_w - pad,
+        bottom: pad + head_h - s(2),
+    };
+
+    let y0 = pad + head_h + s(8);
+    let mut cards = Vec::with_capacity(vd.desktops.len().min(10));
+    for (i, d) in vd.desktops.iter().take(10).enumerate() {
+        let r = i / cols;
+        let c = i % cols;
+        let cx = pad + c as i32 * (card_w + gap);
+        let cy = y0 + r as i32 * (card_h + gap);
+        let card_rect = RECT { left: cx, top: cy, right: cx + card_w, bottom: cy + card_h };
+        let close_rect = if can_close {
+            Some(RECT {
+                left: cx + card_w - s(22),
+                top: cy + s(4),
+                right: cx + card_w - s(4),
+                bottom: cy + s(22),
+            })
+        } else {
+            None
+        };
+        cards.push(VDesktopCard {
+            index: d.index,
+            name: d.name.clone(),
+            active: d.active,
+            card_rect,
+            close_rect,
+        });
+    }
+
+    let ni = cards.len();
+    let nr = ni / cols;
+    let nc = ni % cols;
+    let nx = pad + nc as i32 * (card_w + gap);
+    let ny = y0 + nr as i32 * (card_h + gap);
+    let new_btn = RECT { left: nx, top: ny, right: nx + card_w, bottom: ny + card_h };
+
+    let x = (anchor_cx - total_w / 2).clamp(mon_rect.left + s(8), (mon_rect.right - total_w - s(8)).max(mon_rect.left + s(8)));
+    let y = if dock_rect.top < (mon_rect.top + mon_rect.bottom) / 2 {
+        (dock_rect.bottom + s(8)).min((mon_rect.bottom - total_h - s(8)).max(mon_rect.top + s(8)))
+    } else {
+        (dock_rect.top - total_h - s(8)).max(mon_rect.top + s(8))
+    };
+
+    VDesktopLayout {
+        win_rect: RECT { left: x, top: y, right: x + total_w, bottom: y + total_h },
+        header_rect,
+        taskview_btn,
+        cards,
+        new_btn,
+    }
+}
+
+pub fn hit_test_vdesktop(lay: &VDesktopLayout, x: i32, y: i32) -> VDesktopHit {
+    let in_r = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    if in_r(lay.taskview_btn) {
+        return VDesktopHit::TaskView;
+    }
+    if in_r(lay.new_btn) {
+        return VDesktopHit::NewDesktop;
+    }
+    for c in &lay.cards {
+        if let Some(cr) = c.close_rect
+            && in_r(cr)
+        {
+            return VDesktopHit::CloseDesktop(c.index);
+        }
+        if in_r(c.card_rect) {
+            return VDesktopHit::Desktop(c.index);
+        }
+    }
+    VDesktopHit::None
+}
+
+pub unsafe fn paint_vdesktop(
+    surf: &mut Surface,
+    text_ren: &TextRenderer,
+    lay: &VDesktopLayout,
+    p: &Palette,
+    hover: VDesktopHit,
+    scale: f32,
+) {
+    let glass_bg = if p.is_light { 0xF5F8_FAFE } else { 0xF312_151E };
+    surf.clear_island(10.0 * scale, glass_bg, p.border_argb, p.top_sheen);
+    let s = |v: i32| sc(v, scale);
+
+    // Header title + "Task View" shortcut button
+    let hdr = format!("Desktops ({})", lay.cards.len());
+    text_ren.draw_text(
+        surf,
+        FontSlot::SemiBold,
+        &hdr,
+        (lay.header_rect.left + s(2)) as f32,
+        lay.header_rect.top as f32,
+        (lay.taskview_btn.left - lay.header_rect.left - s(8)).max(s(60)) as f32,
+        (lay.header_rect.bottom - lay.header_rect.top) as f32,
+        p.text,
+        TextAlign::Left,
+    );
+    let tv_r = lay.taskview_btn;
+    let tv_hot = hover == VDesktopHit::TaskView;
+    let tv_fill = if tv_hot {
+        p.hover_pill
+    } else if p.is_light {
+        0x1000_0000
+    } else {
+        0x14FF_FFFF
+    };
+    surf.fill_round_rect(tv_r.left, tv_r.top, tv_r.right - tv_r.left, tv_r.bottom - tv_r.top, 6.0 * scale, tv_fill);
+    text_ren.draw_text(
+        surf,
+        FontSlot::Small,
+        "Task View  ↗",
+        tv_r.left as f32,
+        tv_r.top as f32,
+        (tv_r.right - tv_r.left) as f32,
+        (tv_r.bottom - tv_r.top) as f32,
+        if tv_hot { p.text } else { p.dim },
+        TextAlign::Center,
+    );
+
+    // Desktop cards
+    let win_blue = 0xFF00_78D4;
+    for c in &lay.cards {
+        let r = c.card_rect;
+        let is_hot = hover == VDesktopHit::Desktop(c.index) || hover == VDesktopHit::CloseDesktop(c.index);
+        let fill = if c.active {
+            if p.is_light { 0xE6E5_F1FB } else { 0x4400_78D4 }
+        } else if is_hot {
+            p.hover_pill
+        } else if p.is_light {
+            0xCCFF_FFFF
+        } else {
+            0x18FF_FFFF
+        };
+        let border = if c.active || is_hot { win_blue } else { p.border_argb };
+        surf.fill_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, 8.0 * scale, fill);
+        surf.stroke_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, 8.0 * scale, if c.active { 1.5 } else { 1.0 }, border);
+
+        // Mini desktop number badge
+        let bsz = s(20);
+        let bx = r.left + s(8);
+        let by = r.top + s(8);
+        let bcol = if c.active { win_blue } else if p.is_light { 0x2200_0000 } else { 0x26FF_FFFF };
+        surf.fill_round_rect(bx, by, bsz, bsz, 5.0 * scale, bcol);
+        text_ren.draw_text(
+            surf,
+            FontSlot::SemiBold,
+            &(c.index + 1).to_string(),
+            bx as f32,
+            by as f32,
+            bsz as f32,
+            bsz as f32,
+            if c.active { 0xFFFF_FFFF } else { p.text },
+            TextAlign::Center,
+        );
+
+        if c.active {
+            text_ren.draw_text(
+                surf,
+                FontSlot::Small,
+                "Active",
+                (bx + bsz + s(6)) as f32,
+                by as f32,
+                s(52) as f32,
+                bsz as f32,
+                if p.is_light { win_blue } else { 0xFF60_CDFF },
+                TextAlign::Left,
+            );
+        }
+
+        if let Some(cr) = c.close_rect {
+            let chot = hover == VDesktopHit::CloseDesktop(c.index);
+            if chot {
+                surf.fill_round_rect(cr.left, cr.top, cr.right - cr.left, cr.bottom - cr.top, 4.0 * scale, 0xFFE8_1123);
+            }
+            text_ren.draw_text(
+                surf,
+                FontSlot::Small,
+                "×",
+                cr.left as f32,
+                cr.top as f32,
+                (cr.right - cr.left) as f32,
+                (cr.bottom - cr.top) as f32,
+                if chot { 0xFFFF_FFFF } else { p.dim },
+                TextAlign::Center,
+            );
+        }
+
+        // Desktop name at bottom of card
+        text_ren.draw_text(
+            surf,
+            if c.active { FontSlot::SemiBold } else { FontSlot::Small },
+            &c.name,
+            (r.left + s(8)) as f32,
+            (r.bottom - s(24)) as f32,
+            (r.right - r.left - s(16)).max(s(30)) as f32,
+            s(18) as f32,
+            p.text,
+            TextAlign::Left,
+        );
+    }
+
+    // "+ New desktop" card
+    let nr = lay.new_btn;
+    let nhot = hover == VDesktopHit::NewDesktop;
+    let nfill = if nhot { p.hover_pill } else if p.is_light { 0x1000_0000 } else { 0x12FF_FFFF };
+    surf.fill_round_rect(nr.left, nr.top, nr.right - nr.left, nr.bottom - nr.top, 8.0 * scale, nfill);
+    surf.stroke_round_rect(nr.left, nr.top, nr.right - nr.left, nr.bottom - nr.top, 8.0 * scale, 1.0, if nhot { win_blue } else { p.border_argb });
+    text_ren.draw_text(
+        surf,
+        FontSlot::SemiBold,
+        "+ New desktop",
+        (nr.left + s(6)) as f32,
+        nr.top as f32,
+        (nr.right - nr.left - s(12)).max(s(30)) as f32,
+        (nr.bottom - nr.top) as f32,
+        if nhot { p.text } else { p.dim },
+        TextAlign::Center,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3484,5 +3766,40 @@ mod tests {
         assert!(l18.list_mode);
         assert_eq!(l18.cards.len(), 18);
         assert!(l18.win_rect.bottom <= mon.bottom);
+    }
+
+    #[test]
+    fn start_logo_stays_windows_fluent_blue_even_with_red_accent() {
+        let cfg = Config::default();
+        let sys = SysPrefs { accent_argb: 0xFFD0_000C, light_theme: false, ..SysPrefs::default() };
+        let pal = fluent_palette(&cfg, &sys);
+        // Blue channel must dominate red on every Start logo tile (never crimson red!)
+        for tile in pal.start_tiles {
+            let r = (tile >> 16) & 0xFF;
+            let b = tile & 0xFF;
+            assert!(b > r + 80, "Start tile 0x{tile:08X} should be Windows Fluent Blue, not red");
+        }
+    }
+
+    #[test]
+    fn vdesktop_layout_fits_monitor_and_hit_tests_cards_and_new_btn() {
+        use crate::taskbar::vdesktop::{DesktopInfo, VirtualDesktopState};
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let dock = RECT { left: 400, top: 0, right: 1520, bottom: 36 };
+        let vd = VirtualDesktopState {
+            desktops: vec![
+                DesktopInfo { index: 0, guid: "{A}".into(), name: "Desktop 1".into(), active: true },
+                DesktopInfo { index: 1, guid: "{B}".into(), name: "Gaming".into(), active: false },
+            ],
+            current_index: 0,
+        };
+        let lay = compute_vdesktop_layout(mon, 520, dock, &vd, 1.0);
+        assert_eq!(lay.cards.len(), 2);
+        assert!(lay.win_rect.left >= mon.left && lay.win_rect.right <= mon.right);
+        assert!(lay.win_rect.bottom <= mon.bottom);
+        let c1 = lay.cards[1].card_rect;
+        assert_eq!(hit_test_vdesktop(&lay, c1.left + 12, c1.bottom - 10), VDesktopHit::Desktop(1));
+        assert_eq!(hit_test_vdesktop(&lay, lay.new_btn.left + 10, lay.new_btn.top + 10), VDesktopHit::NewDesktop);
+        assert_eq!(hit_test_vdesktop(&lay, lay.taskview_btn.left + 10, lay.taskview_btn.top + 10), VDesktopHit::TaskView);
     }
 }

@@ -10,6 +10,7 @@ pub mod sys_prefs;
 pub mod telemetry;
 pub mod tray;
 pub mod ui;
+pub mod vdesktop;
 pub mod windows;
 
 use anim::{MOTION_COLLAPSE, MOTION_EXPAND, MOTION_FOLLOW, MOTION_HIDE, MOTION_PEEK, SpringVal, VsyncPacer};
@@ -45,13 +46,19 @@ use tray::{CopyDataStruct, TrayManager, broadcast_taskbar_created, find_other_sh
 use ui::{
     CoucouHubAction, CoucouHubLayout, DragVisual, HitZone, MonitorLayout, Palette, PopupAction,
     PreviewEntry, PreviewHit, PreviewLayout, SearchBarHit, SearchBarLayout, SearchPanelHit,
-    SearchPanelLayout, SurfaceKind, TrayFlyoutLayout, compute_coucou_hub_layout, compute_monitor_layout,
-    compute_popup_layout, compute_preview_layout, compute_search_bar_layout,
-    compute_search_panel_layout, compute_tray_flyout_layout, fluent_palette, hit_test,
+    SearchPanelLayout, SurfaceKind, TrayFlyoutLayout, VDesktopHit, VDesktopLayout,
+    compute_coucou_hub_layout, compute_monitor_layout, compute_popup_layout,
+    compute_preview_layout, compute_search_bar_layout, compute_search_panel_layout,
+    compute_tray_flyout_layout, compute_vdesktop_layout, fluent_palette, hit_test,
     hit_test_coucou_hub, hit_test_popup, hit_test_preview, hit_test_search_bar,
-    hit_test_search_panel, hit_test_tray_flyout, paint_coucou_hub, paint_dock, paint_drag_ghost,
-    paint_popup, paint_preview, paint_search_bar, paint_search_panel, paint_tooltip,
-    paint_top_center, paint_top_left, paint_top_right, paint_tray_flyout, sc, zone_anchor,
+    hit_test_search_panel, hit_test_tray_flyout, hit_test_vdesktop, paint_coucou_hub, paint_dock,
+    paint_drag_ghost, paint_popup, paint_preview, paint_search_bar, paint_search_panel,
+    paint_tooltip, paint_top_center, paint_top_left, paint_top_right, paint_tray_flyout,
+    paint_vdesktop, sc, zone_anchor,
+};
+use vdesktop::{
+    VirtualDesktopState, close_desktop_at, create_new_desktop, read_virtual_desktops,
+    switch_desktop_relative,
 };
 use windows::{
     AppItem, MonitorSpec, PinnedApp, TaskbarMenuCmd, WindowTracker, active_window_summary,
@@ -248,6 +255,7 @@ struct AppState {
     hwnd_popup: HWND,
     hwnd_tip: HWND,
     hwnd_preview: HWND,
+    hwnd_vdesktop: HWND,
     surf_tray_fly: Surface,
     surf_coucou_hub: Surface,
     surf_search_bar: Surface,
@@ -256,6 +264,7 @@ struct AppState {
     surf_popup: Surface,
     surf_tip: Surface,
     surf_preview: Surface,
+    surf_vdesktop: Surface,
     ui_text_ren: TextRenderer,
     popup_rect: RECT,
     tip_rect: RECT,
@@ -319,6 +328,13 @@ struct AppState {
     preview_hover: PreviewHit,
     preview_tracking: bool,
     preview_last_closed_ms: u64,
+
+    vdesktops: VirtualDesktopState,
+    vdesktop_open: bool,
+    vdesktop_mon: usize,
+    vdesktop_layout: Option<VDesktopLayout>,
+    vdesktop_hover: VDesktopHit,
+    vdesktop_spring: SpringVal,
 
     workspace: String,
     lang_code: String,
@@ -445,7 +461,8 @@ pub fn run() {
         let icons = IconCache::new();
         let tray = TrayManager::new();
         let (time_str, date_str, split_clock_str) = format_clock_all(cfg.show_seconds);
-        let workspace = active_window_summary(std::process::id());
+        let vdesktops = read_virtual_desktops();
+        let workspace = format_workspace_with_desktop(&active_window_summary(std::process::id()), &vdesktops);
         let (_, lang_code) = input_language_status(tracker.last_app_window());
         let shell_hook_msg = RegisterWindowMessageW(wide("SHELLHOOK").as_ptr());
         let taskbar_created_msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
@@ -615,11 +632,25 @@ pub fn run() {
             hi,
             null(),
         );
+        let h_vdesktop = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            wide("gp_taskbar_vdesktop").as_ptr(),
+            wide("GP Desktops").as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            10,
+            null_mut(),
+            null_mut(),
+            hi,
+            null(),
+        );
         let pop_mat = if pal.transparent { BackdropKind::Acrylic } else { BackdropKind::Solid };
         // Frameless per-pixel ARGB layered surfaces (strips DWM NC-shadow, rounded clip,
         // 1px hardware border, blur-behind, and DWM show/hide transitions) so morphs,
         // dynamic result-panel resizes, and close fades NEVER leave ghost frame residues!
-        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup] {
+        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup, h_vdesktop] {
             if !hw.is_null() {
                 apply_frameless_layered(hw, pal.is_light);
             }
@@ -666,6 +697,7 @@ pub fn run() {
             hwnd_popup: h_popup,
             hwnd_tip: h_tip,
             hwnd_preview: h_preview,
+            hwnd_vdesktop: h_vdesktop,
             surf_tray_fly: Surface::new(),
             surf_coucou_hub: Surface::new(),
             surf_search_bar: Surface::new(),
@@ -674,6 +706,7 @@ pub fn run() {
             surf_popup: Surface::new(),
             surf_tip: Surface::new(),
             surf_preview: Surface::new(),
+            surf_vdesktop: Surface::new(),
             ui_text_ren: TextRenderer::new(1.0),
             popup_rect: RECT { left: 0, top: 0, right: 10, bottom: 10 },
             tip_rect: RECT { left: 0, top: 0, right: 10, bottom: 10 },
@@ -732,6 +765,12 @@ pub fn run() {
             preview_hover: PreviewHit::None,
             preview_tracking: false,
             preview_last_closed_ms: 0,
+            vdesktops,
+            vdesktop_open: false,
+            vdesktop_mon: 0,
+            vdesktop_layout: None,
+            vdesktop_hover: VDesktopHit::None,
+            vdesktop_spring: SpringVal::new(0.0),
             workspace,
             lang_code,
             time_str,
@@ -805,6 +844,7 @@ pub fn run() {
         close_preview_safe();
         close_tray_fly_safe();
         close_coucou_hub_safe();
+        close_vdesktop_safe();
         if !h_host.is_null() && !smoke_test {
             DeregisterShellHookWindow(h_host);
         }
@@ -851,6 +891,9 @@ pub fn run() {
         if !h_preview.is_null() {
             DestroyWindow(h_preview);
         }
+        if !h_vdesktop.is_null() {
+            DestroyWindow(h_vdesktop);
+        }
         APP.with(|cell| *cell.borrow_mut() = None);
 
         if !smoke_test {
@@ -862,7 +905,7 @@ pub fn run() {
 }
 
 unsafe fn register_classes(hi: HINSTANCE) {
-    let classes: [(&str, WNDPROC); 11] = [
+    let classes: [(&str, WNDPROC); 12] = [
         ("gp_taskbar_host", Some(host_proc)),
         ("Shell_TrayWnd", Some(tray_host_proc)),
         ("gp_taskbar_tray_fly", Some(tray_fly_proc)),
@@ -873,6 +916,7 @@ unsafe fn register_classes(hi: HINSTANCE) {
         ("gp_taskbar_popup", Some(popup_proc)),
         ("gp_taskbar_tip", Some(tip_proc)),
         ("gp_taskbar_preview", Some(preview_proc)),
+        ("gp_taskbar_vdesktop", Some(vdesktop_proc)),
         ("gp_taskbar_sensor", Some(sensor_proc)),
     ];
     for (name, proc) in classes {
@@ -885,6 +929,14 @@ unsafe fn register_classes(hi: HINSTANCE) {
             ..zeroed()
         };
         RegisterClassW(&wc);
+    }
+}
+
+fn format_workspace_with_desktop(raw: &str, vd: &VirtualDesktopState) -> String {
+    if vd.count() > 1 {
+        format!("{}  ·  {raw}", vd.active_name())
+    } else {
+        raw.to_string()
     }
 }
 
@@ -1678,6 +1730,8 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
         let has_unread_notice = coucou_snap.latest_notice_ms > st.coucou_seen_notice_ms;
         let anim_tick = st.coucou_anim_tick;
         let lang_code = st.lang_code.clone();
+        let vd_active_1based = st.vdesktops.current_index + 1;
+        let vd_count = st.vdesktops.count();
         let bar_at_top = r.top < (st.monitors[idx].spec.rect.top + st.monitors[idx].spec.rect.bottom) / 2;
         let icons = &st.icons;
         let m = &mut st.monitors[idx];
@@ -1755,6 +1809,8 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
                         icons,
                         host,
                         WM_APP_ICON_READY,
+                        vd_active_1based,
+                        vd_count,
                         m.spec.scale,
                     );
                     present_layered_alpha(hwnd, r.left, r.top + dy, &m.surf_dock, alpha)
@@ -1841,8 +1897,13 @@ unsafe fn refresh_windows_all_safe() {
         }
         st.all_items = st.tracker.build_items(&st.pins);
         apply_custom_order(&mut st.all_items, &st.custom_order);
-        let ws = active_window_summary(std::process::id());
-        let ws_changed = ws != st.workspace;
+        let new_vd = read_virtual_desktops();
+        let vd_changed = new_vd != st.vdesktops;
+        if vd_changed {
+            st.vdesktops = new_vd;
+        }
+        let ws = format_workspace_with_desktop(&active_window_summary(std::process::id()), &st.vdesktops);
+        let ws_changed = ws != st.workspace || vd_changed;
         if ws_changed {
             st.workspace = ws;
         }
@@ -2608,6 +2669,179 @@ unsafe extern "system" fn coucou_hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     }
 }
 
+unsafe fn present_vdesktop_safe() {
+    with_app(|st| {
+        if st.hwnd_vdesktop.is_null() {
+            return;
+        }
+        let Some(ref lay) = st.vdesktop_layout else { return };
+        let r = lay.win_rect;
+        let w = (r.right - r.left).max(1);
+        let h = (r.bottom - r.top).max(1);
+        let mrect = st
+            .monitors
+            .get(st.vdesktop_mon)
+            .or_else(|| st.monitors.first())
+            .map_or(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, |m| m.spec.rect);
+        let scale = st
+            .monitors
+            .get(st.vdesktop_mon)
+            .or_else(|| st.monitors.first())
+            .map_or(1.0, |m| m.spec.scale);
+        let p = st.vdesktop_spring.value;
+        let dy = flyout_slide_dy(r, mrect, scale, p, 14);
+        let alpha = spring_alpha(p);
+        if st.surf_vdesktop.ensure_dims(w, h) {
+            paint_vdesktop(&mut st.surf_vdesktop, &st.ui_text_ren, lay, &st.pal, st.vdesktop_hover, scale);
+            let _ = present_layered_alpha(st.hwnd_vdesktop, r.left, r.top + dy, &st.surf_vdesktop, alpha);
+        }
+    });
+}
+
+unsafe fn toggle_vdesktop_safe(mon_idx: usize, anchor_cx: i32, dock_rect: RECT) {
+    close_popup_safe();
+    close_tray_fly_safe();
+    close_coucou_hub_safe();
+    close_preview_safe();
+    hide_tooltip_safe();
+    let fresh_vd = read_virtual_desktops();
+    let open_hw = with_app(|st| {
+        st.vdesktops = fresh_vd;
+        if st.vdesktop_open {
+            st.vdesktop_open = false;
+            st.vdesktop_hover = VDesktopHit::None;
+            st.vdesktop_spring.spring_to(0.0, MOTION_COLLAPSE);
+            st.pacer.wake();
+            return null_mut();
+        }
+        let m = st.monitors.get(mon_idx).or_else(|| st.monitors.first());
+        let (mrect, scale) = m.map_or(
+            (RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, 1.0),
+            |x| (x.spec.rect, x.spec.scale),
+        );
+        st.vdesktop_mon = mon_idx;
+        st.vdesktop_hover = VDesktopHit::None;
+        st.vdesktop_layout = Some(compute_vdesktop_layout(mrect, anchor_cx, dock_rect, &st.vdesktops, scale));
+        st.vdesktop_open = true;
+        if !st.vdesktop_spring.animating() {
+            st.vdesktop_spring.jump(0.0);
+        }
+        st.vdesktop_spring.spring_to(1.0, MOTION_EXPAND);
+        st.pacer.wake();
+        st.hwnd_vdesktop
+    })
+    .unwrap_or(null_mut());
+
+    if !open_hw.is_null() {
+        present_vdesktop_safe();
+        SetWindowPos(open_hw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        bring_to_front(open_hw);
+    }
+}
+
+unsafe fn close_vdesktop_safe() {
+    let (host, schedule_dock_hide) = with_app(|st| {
+        if st.vdesktop_open {
+            st.vdesktop_open = false;
+            st.vdesktop_hover = VDesktopHit::None;
+            st.vdesktop_spring.spring_to(0.0, MOTION_COLLAPSE);
+            st.pacer.wake();
+            let sched_dock = st.cfg.autohide
+                && !st.menu_open
+                && !st.popup_open
+                && !st.preview_open
+                && !st.start_menu_open
+                && !st.tray_fly_open
+                && !st.coucou_hub_open
+                && !st.search_open
+                && st.monitors.iter().all(|m| !m.mouse_inside);
+            (st.host_hwnd(), sched_dock)
+        } else {
+            (null_mut(), false)
+        }
+    })
+    .unwrap_or((null_mut(), false));
+    if schedule_dock_hide && !host.is_null() {
+        SetTimer(host, TIMER_AUTOHIDE_HOLD, 550, None);
+    }
+}
+
+unsafe extern "system" fn vdesktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = zeroed();
+            BeginPaint(hwnd, &mut ps);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
+            let inv = with_app(|st| {
+                let hit = st
+                    .vdesktop_layout
+                    .as_ref()
+                    .map_or(VDesktopHit::None, |l| hit_test_vdesktop(l, x, y));
+                if st.vdesktop_hover != hit {
+                    st.vdesktop_hover = hit;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+            if inv {
+                present_vdesktop_safe();
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
+            let (hit, cur_idx) = with_app(|st| {
+                let h = st
+                    .vdesktop_layout
+                    .as_ref()
+                    .map_or(VDesktopHit::None, |l| hit_test_vdesktop(l, x, y));
+                (h, st.vdesktops.current_index)
+            })
+            .unwrap_or((VDesktopHit::None, 0));
+
+            match hit {
+                VDesktopHit::None => {}
+                VDesktopHit::TaskView => {
+                    close_vdesktop_safe();
+                    send_chord(&[0x5B, 0x09]);
+                }
+                VDesktopHit::Desktop(target) => {
+                    close_vdesktop_safe();
+                    let delta = target as i32 - cur_idx as i32;
+                    if delta != 0 {
+                        switch_desktop_relative(delta);
+                    }
+                }
+                VDesktopHit::CloseDesktop(target) => {
+                    close_vdesktop_safe();
+                    close_desktop_at(cur_idx, target);
+                }
+                VDesktopHit::NewDesktop => {
+                    close_vdesktop_safe();
+                    create_new_desktop();
+                }
+            }
+            0
+        }
+        WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+            close_vdesktop_safe();
+            0
+        }
+        WM_ACTIVATE if (wp & 0xFFFF) == 0 => {
+            close_vdesktop_safe();
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
 unsafe fn present_search_bar_safe() {
     with_app(|st| {
         if st.hwnd_search_bar.is_null() || !st.search_open {
@@ -2714,6 +2948,7 @@ unsafe fn open_search_bar_safe(mon_idx: usize) {
     close_popup_safe();
     close_tray_fly_safe();
     close_coucou_hub_safe();
+    close_vdesktop_safe();
     close_preview_safe();
     hide_tooltip_safe();
 
@@ -3072,7 +3307,18 @@ unsafe fn show_tooltip_safe(mon_idx: usize, kind: SurfaceKind, zone: HitZone) {
             HitZone::Start => "Start (Win)  ·  Right-click: Quick Link Menu (Win+X)".into(),
             HitZone::Search => "Search".into(),
             HitZone::Coucou => st.coucou.snapshot().tooltip_text(),
-            HitZone::TaskView => "Task View (Win+Tab)".into(),
+            HitZone::TaskView => {
+                if st.vdesktops.count() > 1 {
+                    format!(
+                        "{} ({}/{})  ·  Click: Desktops  ·  Scroll: Switch  ·  Middle-click: New  ·  Right-click: Task View",
+                        st.vdesktops.active_name(),
+                        st.vdesktops.current_index + 1,
+                        st.vdesktops.count()
+                    )
+                } else {
+                    "Desktops & Task View  ·  Click: Switch/New Desktop  ·  Right-click: Task View (Win+Tab)".into()
+                }
+            }
             HitZone::App(i) => m.items.get(i).map(|it| it.label.clone()).unwrap_or_default(),
             HitZone::TrayChevron => {
                 let over = st.tray.overflow_indices(st.cfg.tray_mode.limit()).len();
@@ -3097,7 +3343,7 @@ unsafe fn show_tooltip_safe(mon_idx: usize, kind: SurfaceKind, zone: HitZone) {
             HitZone::ShowDesktop => "Show Desktop (Win+D)".into(),
             HitZone::None => String::new(),
         };
-        if text.is_empty() || st.popup_open || st.tray_fly_open || st.coucou_hub_open {
+        if text.is_empty() || st.popup_open || st.tray_fly_open || st.coucou_hub_open || st.vdesktop_open {
             return TipOp::Hide;
         }
         let s = |v: i32| sc(v, m.spec.scale);
@@ -3605,6 +3851,30 @@ unsafe fn step_vsync_springs_safe() {
             }
             if hide {
                 st.coucou_hub_layout = None;
+            }
+        }
+
+        // 4b. Virtual Desktops Switcher Flyout spring (GPU slide + fade)
+        if st.vdesktop_spring.step(dt) {
+            if st.vdesktop_spring.animating() {
+                any_running = true;
+            }
+            let p = st.vdesktop_spring.value;
+            let hide = !st.vdesktop_open && !st.vdesktop_spring.animating() && p <= 0.01;
+            if let Some(ref lay) = st.vdesktop_layout
+                && !st.hwnd_vdesktop.is_null()
+            {
+                let r = lay.win_rect;
+                let (mrect, scale) = st
+                    .monitors
+                    .get(st.vdesktop_mon)
+                    .or_else(|| st.monitors.first())
+                    .map_or((RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, 1.0), |m| (m.spec.rect, m.spec.scale));
+                let dy = flyout_slide_dy(r, mrect, scale, p, 14);
+                fly_steps.push(FlyStep { hwnd: st.hwnd_vdesktop, x: r.left, y: r.top + dy, alpha: spring_alpha(p), hide });
+            }
+            if hide {
+                st.vdesktop_layout = None;
             }
         }
 
@@ -4488,6 +4758,7 @@ unsafe fn sync_fullscreen_state_safe() {
     let mut close_popup = false;
     let mut close_tray_fly = false;
     let mut close_coucou_hub = false;
+    let mut close_vdesktop = false;
     let mut close_preview = false;
     let mut hide_tip = false;
     let mut hide_coucou = false;
@@ -4545,6 +4816,9 @@ unsafe fn sync_fullscreen_state_safe() {
                 if st.coucou_hub_open && st.coucou_hub_mon == idx {
                     close_coucou_hub = true;
                 }
+                if st.vdesktop_open && st.vdesktop_mon == idx {
+                    close_vdesktop = true;
+                }
                 if st.preview_open && st.preview_mon == idx {
                     close_preview = true;
                 }
@@ -4594,6 +4868,9 @@ unsafe fn sync_fullscreen_state_safe() {
     }
     if close_coucou_hub {
         close_coucou_hub_safe();
+    }
+    if close_vdesktop {
+        close_vdesktop_safe();
     }
     for hw in hide_hwnds {
         if IsWindowVisible(hw) != 0 {
@@ -5170,6 +5447,19 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                     let (t, d, sp) = format_clock_all(show_sec);
                     sync_fullscreen_state_safe();
+                    let fresh_vd = read_virtual_desktops();
+                    let vd_changed = with_app(|st| {
+                        if fresh_vd != st.vdesktops {
+                            st.vdesktops = fresh_vd;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                    if vd_changed {
+                        refresh_windows_all_safe();
+                    }
 
                     let mut clock_redraw_count = 0usize;
                     let mut coucou_tick_redraw: Option<(usize, SurfaceKind, bool)> = None;
@@ -5225,6 +5515,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                                 || st.start_menu_open
                                 || st.tray_fly_open
                                 || st.coucou_hub_open
+                                || st.vdesktop_open
                                 || st.search_open
                                 || st.tray_drag.is_some()
                             {
@@ -5293,6 +5584,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             && !st.preview_open
                             && !st.tray_fly_open
                             && !st.coucou_hub_open
+                            && !st.vdesktop_open
                             && !st.search_open
                             && st.tray_drag.is_none()
                         {
@@ -5782,6 +6074,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     && !st.preview_open
                     && !st.start_menu_open
                     && !st.coucou_hub_open
+                    && !st.vdesktop_open
                     && !st.search_open
                 {
                     st.host_hwnd()
@@ -5826,10 +6119,22 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             0
         }
         WM_MOUSEWHEEL => {
-            let is_tr = with_app(|st| matches!(find_owner(st, hwnd), Some((_, SurfaceKind::TopRight)))).unwrap_or(false);
-            if is_tr {
-                let delta = (wp >> 16) as i16;
-                send_chord(&[if delta > 0 { 0xAF } else { 0xAE }]);
+            let wheel_act = with_app(|st| {
+                let (idx, kind) = find_owner(st, hwnd)?;
+                if kind == SurfaceKind::TopRight {
+                    return Some(1u8); // volume
+                }
+                if kind == SurfaceKind::Dock && st.hot == Some((idx, SurfaceKind::Dock, HitZone::TaskView)) {
+                    return Some(2u8); // virtual desktop switch
+                }
+                None
+            })
+            .flatten();
+            let delta = (wp >> 16) as i16;
+            match wheel_act {
+                Some(1) => send_chord(&[if delta > 0 { 0xAF } else { 0xAE }]),
+                Some(2) => switch_desktop_relative(if delta > 0 { -1 } else { 1 }),
+                _ => {}
             }
             0
         }
@@ -5936,7 +6241,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 Workspace,
                 Start,
                 Search(usize),
-                TaskView,
+                TaskView(usize, i32, RECT),
                 App(usize, usize, AppItem, bool),
                 QuickSettings,
                 Clock,
@@ -5990,7 +6295,10 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     HitZone::Workspace => ClickAct::Workspace,
                     HitZone::Start => ClickAct::Start,
                     HitZone::Search => ClickAct::Search(idx),
-                    HitZone::TaskView => ClickAct::TaskView,
+                    HitZone::TaskView => {
+                        let (cx, _, base) = zone_anchor(kind, &st.monitors[idx].lay, HitZone::TaskView);
+                        ClickAct::TaskView(idx, cx, base)
+                    }
                     HitZone::App(i) => {
                         let skip_toggle = st.preview_toggle_close;
                         st.preview_toggle_close = false;
@@ -6109,11 +6417,8 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 ClickAct::Search(idx) => {
                     toggle_search_bar_safe(idx);
                 }
-                ClickAct::TaskView => {
-                    close_popup_safe();
-                    close_tray_fly_safe();
-                    close_coucou_hub_safe();
-                    send_chord(&[0x5B, 0x09]);
+                ClickAct::TaskView(mon_idx, cx, base) => {
+                    toggle_vdesktop_safe(mon_idx, cx, base);
                 }
                 ClickAct::App(mon_idx, app_idx, item, skip_toggle) => {
                     close_popup_safe();
@@ -6172,6 +6477,8 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 None,
                 TaskMgr,
                 WinX,
+                TaskViewWinTab,
+                NewVDesktop,
                 MuteToggle,
                 OpenUri(&'static str),
                 CoucouMiddle,
@@ -6189,6 +6496,8 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 match z {
                     HitZone::Workspace if msg == WM_RBUTTONDOWN => RAct::TaskMgr,
                     HitZone::Start if msg == WM_RBUTTONDOWN => RAct::WinX,
+                    HitZone::TaskView if msg == WM_RBUTTONDOWN => RAct::TaskViewWinTab,
+                    HitZone::TaskView if msg == WM_MBUTTONDOWN => RAct::NewVDesktop,
                     HitZone::Coucou if msg == WM_MBUTTONDOWN => RAct::CoucouMiddle,
                     HitZone::Coucou if msg == WM_RBUTTONDOWN => RAct::CoucouRight(st.tray.find_by_key("coucou.exe")),
                     HitZone::TrayChevron if msg == WM_RBUTTONDOWN => RAct::OpenUri("ms-settings:taskbar"),
@@ -6228,6 +6537,14 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 RAct::None => {}
                 RAct::TaskMgr => launch_task_manager(),
                 RAct::WinX => send_chord(&[0x5B, b'X' as u16]),
+                RAct::TaskViewWinTab => {
+                    close_vdesktop_safe();
+                    send_chord(&[0x5B, 0x09]);
+                }
+                RAct::NewVDesktop => {
+                    close_vdesktop_safe();
+                    create_new_desktop();
+                }
                 RAct::MuteToggle => send_chord(&[0xAD]),
                 RAct::OpenUri(uri) => launch_path(uri),
                 RAct::CoucouMiddle => {

@@ -27,7 +27,16 @@ Switch live from the **Settings** gear icon (or right-click → **All Taskbar Se
   - **Drag icons horizontally** → reorder apps (persisted in `%APPDATA%\gp-pc-boost\taskbar_order.txt`).
   - **Drag & drop `.exe` / `.lnk` files onto the dock** → pin instantly.
 
-## 4. Native Search Bar
+## 4. Virtual Desktops Integration (Task View Button)
+- **Live Multi-Desktop Awareness:** Reads Windows' live Virtual Desktops (`HKCU\...\VirtualDesktops`) with custom desktop names (`Work`, `Gaming`, or `Desktop 1..N`).
+- **Live Visual Indicators:** When multiple desktops are active, the **Task View** icon displays a blue desktop number badge (`1`, `2`, `3`…) and the `TopLeft` workspace pill prefixes your active desktop name (e.g. `Desktop 2 · Editor`).
+- **Fluent 2 Desktops Switcher Flyout:**
+  - **Left-Click Task View** → opens the smooth VSync Desktops Switcher Flyout showing all parallel desktops (`Active` highlight, 1-click switch, `×` close desktop, `+ New desktop`, and `Task View ↗` button).
+  - **Scroll Wheel over Task View** → instantly switches Previous / Next Virtual Desktop (`Win+Ctrl+Left` / `Win+Ctrl+Right`).
+  - **Middle-Click Task View** → instantly creates a new Virtual Desktop (`Win+Ctrl+D`).
+  - **Right-Click Task View** → opens native Windows Task View (`Win+Tab`).
+
+## 5. Native Search Bar
 - Click **Search** (or trigger `WM_APP_OPEN_SEARCH`) for a frameless morphing Fluent 2 search bar supporting **Apps**, **Settings**, **Files**, **Calculator**, shell commands (`> cmd`), and direct web URLs.
 - Stays strictly on top (`HWND_TOPMOST`) without stealing or leaving resize/fade artifacts.
 
