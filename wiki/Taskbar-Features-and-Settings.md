@@ -1,10 +1,13 @@
 # Taskbar Features & Settings
 
-## 1. Three Fluent 2 Layouts
-Switch live from the **Settings** gear icon (or right-click → **All Taskbar Settings...**):
-- **`Win12 Split`** — Floating App Dock on one edge (`Top` or `Bottom`) + floating Status / Search / Calendar / Telemetry / Tray modules on the opposite edge.
-- **`Unified Top`** — Single-edge 3-island Fluent 2 bar pinned to the top of each monitor.
-- **`Unified Bottom`** — Classic single-edge 3-island Fluent 2 bar at the bottom of each monitor.
+## 1. Apple Dark Liquid Glass Engine & Three Layouts
+- **Apple Dark Liquid Glass (Default `glass=liquid_dark`):** Native Rust behind-window refractive glass engine (`src/taskbar/liquid_glass.rs`) with live 3-pass separable Gaussian blur, optical edge lensing around curved capsule corners, vibrant smoked-obsidian dark glass tint, and dual-arc Fresnel specular rims — rendered with **0% flat Windows 11 DWM box, border, or shadow** across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Spotlight Search Bar & Results, System Tray Overflow, Settings Popup, and Tooltips.
+  - Hash-gated 15 fps background sweep (~0.05% idle CPU) and **0% CPU during Fullscreen Gaming Mode**.
+  - Because live behind-window refraction uses `WDA_EXCLUDEFROMCAPTURE` (which hides refractive windows from Snipping Tool), click **Glass Style** in Taskbar Settings anytime to switch to **Frosted Glass**, **System**, or **Solid** (screenshot-safe) — or launch with `--liquid`, `--frosted`, or `--solid`.
+- Switch layouts live from the **Settings** gear icon (or right-click → **All Taskbar Settings...**):
+  - **`Win12 Split`** — Floating App Dock on one edge (`Top` or `Bottom`) + floating Status / Search / Calendar / Telemetry / Tray modules on the opposite edge.
+  - **`Unified Top`** — Single-edge 3-island bar pinned to the top of each monitor.
+  - **`Unified Bottom`** — Classic single-edge 3-island bar at the bottom of each monitor.
 
 ## 2. Hardware-VSync Spring Engine
 - Driven by `DwmFlush()` at native monitor refresh rates (`60–240 Hz`) with sub-microsecond delta timing and **0% idle CPU** when animations settle.
@@ -54,7 +57,7 @@ Switch live from the **Settings** gear icon (or right-click → **All Taskbar Se
 | `align` | `system`, `center`, `left` | `system` |
 | `multimon` | `system`, `all`, `primary` | `system` |
 | `theme` | `system`, `dark`, `light` | `system` |
-| `glass` | `system`, `frosted`, `solid` | `system` |
+| `glass` | `liquid_dark` (Apple Dark Liquid Glass), `system`, `frosted`, `solid` | `liquid_dark` |
 | `autohide` | `0`, `1` | `0` |
 | `status_autohide` | `0`, `1` | `1` |
 | `gaming_mode` | `auto` (Fullscreen Only), `off` | `auto` |

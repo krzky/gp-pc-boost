@@ -5,6 +5,7 @@ pub mod config;
 pub mod coucou;
 pub mod dwm;
 pub mod icons;
+pub mod liquid_glass;
 pub mod search;
 pub mod sys_prefs;
 pub mod telemetry;
@@ -14,7 +15,10 @@ pub mod vdesktop;
 pub mod windows;
 
 use anim::{MOTION_COLLAPSE, MOTION_EXPAND, MOTION_FOLLOW, MOTION_HIDE, MOTION_PEEK, SpringVal, VsyncPacer};
-use config::{AlignPref, Config, DockEdge, DockSize, GamingModePref, LayoutMode, MultiMonPref, ThemePref, load_config, save_config};
+use config::{
+    AlignPref, Config, DockEdge, DockSize, GamingModePref, GlassPref, LayoutMode, MultiMonPref,
+    ThemePref, load_config, save_config,
+};
 use coucou::{
     CoucouState, launch_coucou, send_coucou_cmd_async, send_coucou_json_async, send_coucou_json_sync,
     spawn_poller as spawn_coucou_poller,
@@ -24,6 +28,7 @@ use dwm::{
     move_layered_alpha, present_layered, present_layered_alpha,
 };
 use icons::{IconBitmap, IconCache};
+use liquid_glass::{probe_backdrop_hash, set_capture_excluded};
 use search::{SearchEngine, SearchResult, SearchScope, execute_result, paste_from_clipboard};
 use std::{
     cell::RefCell,
@@ -131,6 +136,7 @@ const TIMER_PREVIEW_SHOW: usize = 7;
 const TIMER_PREVIEW_HIDE: usize = 8;
 const TIMER_STATUS_HIDE: usize = 9;
 const TIMER_SEARCH_CARET: usize = 12;
+const TIMER_LIQUID_GLASS: usize = 14;
 
 #[derive(Clone, Copy)]
 struct DragState {
@@ -443,6 +449,9 @@ pub fn run() {
                 "--standard" => cfg.dock_size = DockSize::Standard,
                 "--large" => cfg.dock_size = DockSize::Large,
                 "--autohide" => cfg.autohide = true,
+                "--liquid" | "--liquid-glass" => cfg.glass = GlassPref::LiquidDark,
+                "--frosted" => cfg.glass = GlassPref::Frosted,
+                "--solid" => cfg.glass = GlassPref::Solid,
                 _ => {}
             }
         }
@@ -650,13 +659,20 @@ pub fn run() {
         // Frameless per-pixel ARGB layered surfaces (strips DWM NC-shadow, rounded clip,
         // 1px hardware border, blur-behind, and DWM show/hide transitions) so morphs,
         // dynamic result-panel resizes, and close fades NEVER leave ghost frame residues!
-        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup, h_vdesktop] {
+        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup, h_vdesktop, h_drag_ghost] {
             if !hw.is_null() {
                 apply_frameless_layered(hw, pal.is_light);
+                set_capture_excluded(hw, pal.liquid_glass);
             }
         }
         if !h_tip.is_null() {
-            apply_backdrop(h_tip, pal.is_light, pop_mat, pal.border_ref);
+            if pal.liquid_glass {
+                apply_frameless_layered(h_tip, false);
+                set_capture_excluded(h_tip, true);
+            } else {
+                apply_backdrop(h_tip, pal.is_light, pop_mat, pal.border_ref);
+                set_capture_excluded(h_tip, false);
+            }
         }
         if !h_preview.is_null() {
             apply_backdrop(h_preview, pal.is_light, BackdropKind::Solid, pal.border_ref);
@@ -796,6 +812,8 @@ pub fn run() {
             SetTimer(h_host, TIMER_CLOCK, 1000, None);
             if smoke_test {
                 SetTimer(h_host, TIMER_SMOKE_DONE, 1200, None);
+            } else if pal.liquid_glass {
+                SetTimer(h_host, TIMER_LIQUID_GLASS, 66, None);
             }
         }
         spawn_poller(telem, WM_APP_TELEM_CHANGED);
@@ -1448,8 +1466,14 @@ unsafe fn rebuild_monitors_safe() {
             if hw.is_null() {
                 return null_mut();
             }
-            let real_mat = if snap.pal.transparent { mat } else { BackdropKind::Solid };
-            apply_backdrop(hw, snap.pal.is_light, real_mat, snap.pal.border_ref);
+            if snap.pal.liquid_glass {
+                apply_frameless_layered(hw, false);
+                set_capture_excluded(hw, true);
+            } else {
+                let real_mat = if snap.pal.transparent { mat } else { BackdropKind::Solid };
+                apply_backdrop(hw, snap.pal.is_light, real_mat, snap.pal.border_ref);
+                set_capture_excluded(hw, false);
+            }
             hw
         };
 
@@ -1738,6 +1762,7 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
         let presented = match kind {
             SurfaceKind::TopLeft => {
                 if m.surf_tl.ensure_dims(w, h) {
+                    m.surf_tl.set_liquid_origin(r.left, r.top + dy, pal.liquid_glass);
                     paint_top_left(&mut m.surf_tl, &m.text_ren, &m.lay, &pal, telem, &ws_s, hot, pressed, m.spec.scale);
                     present_layered_alpha(hwnd, r.left, r.top + dy, &m.surf_tl, alpha)
                 } else {
@@ -1746,6 +1771,7 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
             }
             SurfaceKind::TopCenter => {
                 if m.surf_tc.ensure_dims(w, h) {
+                    m.surf_tc.set_liquid_origin(tc_x, r.top + dy, pal.liquid_glass);
                     paint_top_center(
                         &mut m.surf_tc,
                         &m.text_ren,
@@ -1767,6 +1793,7 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
             }
             SurfaceKind::TopRight => {
                 if m.surf_tr.ensure_dims(w, h) {
+                    m.surf_tr.set_liquid_origin(r.left, r.top + dy, pal.liquid_glass);
                     paint_top_right(
                         &mut m.surf_tr,
                         &m.text_ren,
@@ -1797,6 +1824,7 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
             }
             SurfaceKind::Dock => {
                 if m.surf_dock.ensure_dims(w, h) {
+                    m.surf_dock.set_liquid_origin(r.left, r.top + dy, pal.liquid_glass);
                     paint_dock(
                         &mut m.surf_dock,
                         &m.text_ren,
@@ -1867,6 +1895,7 @@ unsafe fn present_popup_safe() {
         let dy = flyout_slide_dy(r, mrect, scale, p, 14);
         let alpha = spring_alpha(p);
         if st.surf_popup.ensure_dims(w, h) {
+            st.surf_popup.set_liquid_origin(r.left, r.top + dy, st.pal.liquid_glass);
             paint_popup(&mut st.surf_popup, &st.ui_text_ren, &st.cfg, &st.pal, st.popup_hover, scale);
             let _ = present_layered_alpha(st.hwnd_popup, r.left, r.top + dy, &st.surf_popup, alpha);
         }
@@ -1883,6 +1912,7 @@ unsafe fn present_tip_safe() {
         let h = (r.bottom - r.top).max(1);
         let scale = st.monitors.first().map_or(1.0, |m| m.spec.scale);
         if st.surf_tip.ensure_dims(w, h) {
+            st.surf_tip.set_liquid_origin(r.left, r.top, st.pal.liquid_glass);
             paint_tooltip(&mut st.surf_tip, &st.ui_text_ren, &st.pal, &st.tip_text, scale);
             let _ = present_layered(st.hwnd_tip, r.left, r.top, &st.surf_tip);
         }
@@ -2100,28 +2130,63 @@ unsafe fn reapply_backdrops_safe() {
     struct Target {
         hwnd: HWND,
         mat: BackdropKind,
+        is_preview: bool,
     }
-    let Some((is_light, border_ref, pop_open, fly_open, hub_open, frameless, targets)) = with_app(|st| {
+    let Some((
+        host,
+        smoke,
+        is_light,
+        liquid_glass,
+        border_ref,
+        pop_open,
+        fly_open,
+        hub_open,
+        vd_open,
+        search_open,
+        frameless,
+        targets,
+    )) = with_app(|st| {
         st.pal = fluent_palette(&st.cfg, &st.sys);
         let pop_mat = if st.pal.transparent { BackdropKind::Acrylic } else { BackdropKind::Solid };
         let mica = if st.pal.transparent { BackdropKind::Mica } else { BackdropKind::Solid };
         let acryl = if st.pal.transparent { BackdropKind::Acrylic } else { BackdropKind::Solid };
-        let frameless = [st.hwnd_tray_fly, st.hwnd_coucou_hub, st.hwnd_search_bar, st.hwnd_search_panel, st.hwnd_popup];
+        let frameless = [
+            st.hwnd_tray_fly,
+            st.hwnd_coucou_hub,
+            st.hwnd_search_bar,
+            st.hwnd_search_panel,
+            st.hwnd_popup,
+            st.hwnd_vdesktop,
+            st.hwnd_drag_ghost,
+        ];
         let mut t = vec![
-            Target { hwnd: st.hwnd_tip, mat: pop_mat },
-            Target { hwnd: st.hwnd_preview, mat: BackdropKind::Solid },
+            Target { hwnd: st.hwnd_tip, mat: pop_mat, is_preview: false },
+            Target { hwnd: st.hwnd_preview, mat: BackdropKind::Solid, is_preview: true },
         ];
         for m in &st.monitors {
             for hw in [m.hwnd_tl, m.hwnd_tc, m.hwnd_tr] {
                 if !hw.is_null() {
-                    t.push(Target { hwnd: hw, mat: mica });
+                    t.push(Target { hwnd: hw, mat: mica, is_preview: false });
                 }
             }
             if !m.hwnd_dock.is_null() {
-                t.push(Target { hwnd: m.hwnd_dock, mat: acryl });
+                t.push(Target { hwnd: m.hwnd_dock, mat: acryl, is_preview: false });
             }
         }
-        (st.pal.is_light, st.pal.border_ref, st.popup_open, st.tray_fly_open, st.coucou_hub_open, frameless, t)
+        (
+            st.hwnd_host,
+            st.smoke_test,
+            st.pal.is_light,
+            st.pal.liquid_glass,
+            st.pal.border_ref,
+            st.popup_open,
+            st.tray_fly_open,
+            st.coucou_hub_open,
+            st.vdesktop_open,
+            st.search_open,
+            frameless,
+            t,
+        )
     }) else {
         return;
     };
@@ -2129,11 +2194,27 @@ unsafe fn reapply_backdrops_safe() {
     for hw in frameless {
         if !hw.is_null() {
             apply_frameless_layered(hw, is_light);
+            set_capture_excluded(hw, liquid_glass);
         }
     }
     for t in targets {
         if !t.hwnd.is_null() {
-            apply_backdrop(t.hwnd, is_light, t.mat, border_ref);
+            if t.is_preview {
+                apply_backdrop(t.hwnd, is_light, BackdropKind::Solid, border_ref);
+            } else if liquid_glass {
+                apply_frameless_layered(t.hwnd, false);
+                set_capture_excluded(t.hwnd, true);
+            } else {
+                apply_backdrop(t.hwnd, is_light, t.mat, border_ref);
+                set_capture_excluded(t.hwnd, false);
+            }
+        }
+    }
+    if !host.is_null() && !smoke {
+        if liquid_glass {
+            SetTimer(host, TIMER_LIQUID_GLASS, 66, None);
+        } else {
+            KillTimer(host, TIMER_LIQUID_GLASS);
         }
     }
     present_all_safe();
@@ -2145,6 +2226,187 @@ unsafe fn reapply_backdrops_safe() {
     }
     if hub_open {
         present_coucou_hub_safe();
+    }
+    if vd_open {
+        present_vdesktop_safe();
+    }
+    if search_open {
+        present_search_bar_safe();
+        present_search_panel_safe();
+    }
+}
+
+/// Lightweight 15 fps live refraction sweep for Apple Dark Liquid Glass.
+/// Skips fullscreen (Gaming Mode) or hidden surfaces completely (0% CPU during games),
+/// and uses a fast sampled desktop hash to skip idle surfaces whose background hasn't changed.
+unsafe fn refresh_liquid_glass_safe() {
+    struct Probe {
+        mon_idx: usize,
+        kind: SurfaceKind,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        prev_hash: Option<u64>,
+    }
+    struct FlyProbe {
+        tag: u8, // 0=popup, 1=tray, 2=coucou, 3=vdesktop, 4=search_bar, 5=search_panel
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        prev_hash: Option<u64>,
+    }
+
+    let Some((bars, flies)) = with_app(|st| {
+        if !st.pal.liquid_glass || st.smoke_test {
+            return (Vec::new(), Vec::new());
+        }
+        let mut bars = Vec::new();
+        for (idx, m) in st.monitors.iter().enumerate() {
+            if m.fullscreen {
+                continue;
+            }
+            let status_vis = m.status_spring.value > 0.01;
+            let dock_vis = m.anim_spring.value > 0.01;
+            let tc_x = m.tc_x_spring.value.round() as i32;
+            let is_split = st.cfg.layout == LayoutMode::Win12Split;
+
+            for (kind, hw, rect_opt, surf) in [
+                (SurfaceKind::TopLeft, m.hwnd_tl, m.lay.top_left, &m.surf_tl),
+                (SurfaceKind::TopCenter, m.hwnd_tc, m.lay.top_center, &m.surf_tc),
+                (SurfaceKind::TopRight, m.hwnd_tr, m.lay.top_right, &m.surf_tr),
+                (SurfaceKind::Dock, m.hwnd_dock, m.lay.dock, &m.surf_dock),
+            ] {
+                if hw.is_null() {
+                    continue;
+                }
+                let vis = if kind == SurfaceKind::Dock || !is_split { dock_vis } else { status_vis };
+                if !vis {
+                    continue;
+                }
+                let Some(r) = rect_opt else { continue };
+                let p_val = if kind == SurfaceKind::Dock || !is_split { m.anim_spring.value } else { m.status_spring.value };
+                let dy = anim_dy_for(r, m.spec.rect, m.spec.scale, p_val);
+                let x = if kind == SurfaceKind::TopCenter { tc_x } else { r.left };
+                let w = (r.right - r.left).max(1);
+                let h = (r.bottom - r.top).max(1);
+                bars.push(Probe {
+                    mon_idx: idx,
+                    kind,
+                    x,
+                    y: r.top + dy,
+                    w,
+                    h,
+                    prev_hash: surf.last_backdrop_hash,
+                });
+            }
+        }
+
+        let mut flies = Vec::new();
+        if st.popup_open && !st.hwnd_popup.is_null() {
+            let r = st.popup_rect;
+            flies.push(FlyProbe {
+                tag: 0,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_popup.last_backdrop_hash,
+            });
+        }
+        if st.tray_fly_open && !st.hwnd_tray_fly.is_null()
+            && let Some(ref lay) = st.tray_fly_layout
+        {
+            let r = lay.win_rect;
+            flies.push(FlyProbe {
+                tag: 1,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_tray_fly.last_backdrop_hash,
+            });
+        }
+        if st.coucou_hub_open && !st.hwnd_coucou_hub.is_null()
+            && let Some(ref lay) = st.coucou_hub_layout
+        {
+            let r = lay.win_rect;
+            flies.push(FlyProbe {
+                tag: 2,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_coucou_hub.last_backdrop_hash,
+            });
+        }
+        if st.vdesktop_open && !st.hwnd_vdesktop.is_null()
+            && let Some(ref lay) = st.vdesktop_layout
+        {
+            let r = lay.win_rect;
+            flies.push(FlyProbe {
+                tag: 3,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_vdesktop.last_backdrop_hash,
+            });
+        }
+        if st.search_open && !st.hwnd_search_bar.is_null()
+            && let Some(ref lay) = st.search_bar_layout
+        {
+            let r = lay.full_rect;
+            flies.push(FlyProbe {
+                tag: 4,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_search_bar.last_backdrop_hash,
+            });
+        }
+        if st.search_open && !st.hwnd_search_panel.is_null() && st.search_spring.target > 0.5
+            && let Some(ref lay) = st.search_panel_layout
+        {
+            let r = lay.win_rect;
+            flies.push(FlyProbe {
+                tag: 5,
+                x: r.left,
+                y: r.top,
+                w: (r.right - r.left).max(1),
+                h: (r.bottom - r.top).max(1),
+                prev_hash: st.surf_search_panel.last_backdrop_hash,
+            });
+        }
+
+        (bars, flies)
+    }) else {
+        return;
+    };
+
+    for b in bars {
+        if let Some(h) = probe_backdrop_hash(b.x, b.y, b.w, b.h)
+            && Some(h) != b.prev_hash
+        {
+            present_bar_safe(b.mon_idx, b.kind);
+        }
+    }
+    for f in flies {
+        if let Some(h) = probe_backdrop_hash(f.x, f.y, f.w, f.h)
+            && Some(h) != f.prev_hash
+        {
+            match f.tag {
+                0 => present_popup_safe(),
+                1 => present_tray_fly_safe(),
+                2 => present_coucou_hub_safe(),
+                3 => present_vdesktop_safe(),
+                4 => present_search_bar_safe(),
+                5 => present_search_panel_safe(),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -2265,6 +2527,7 @@ unsafe fn present_tray_fly_safe() {
             .as_ref()
             .is_some_and(|d| d.active && matches!(d.origin, TrayDragOrigin::FromBar { .. }) && d.over_hide);
         if st.surf_tray_fly.ensure_dims(w, h) {
+            st.surf_tray_fly.set_liquid_origin(r.left, r.top + dy, st.pal.liquid_glass);
             // Paint crisp full-alpha content ONCE; VSync slide+fade happens purely on GPU via `SourceConstantAlpha`.
             paint_tray_flyout(
                 &mut st.surf_tray_fly,
@@ -2463,6 +2726,7 @@ unsafe fn present_coucou_hub_safe() {
         let alpha = spring_alpha(p);
         let snap = st.coucou.snapshot();
         if st.surf_coucou_hub.ensure_dims(w, h) {
+            st.surf_coucou_hub.set_liquid_origin(r.left, r.top + dy, st.pal.liquid_glass);
             paint_coucou_hub(
                 &mut st.surf_coucou_hub,
                 &st.ui_text_ren,
@@ -2692,6 +2956,7 @@ unsafe fn present_vdesktop_safe() {
         let dy = flyout_slide_dy(r, mrect, scale, p, 14);
         let alpha = spring_alpha(p);
         if st.surf_vdesktop.ensure_dims(w, h) {
+            st.surf_vdesktop.set_liquid_origin(r.left, r.top + dy, st.pal.liquid_glass);
             paint_vdesktop(&mut st.surf_vdesktop, &st.ui_text_ren, lay, &st.pal, st.vdesktop_hover, scale);
             let _ = present_layered_alpha(st.hwnd_vdesktop, r.left, r.top + dy, &st.surf_vdesktop, alpha);
         }
@@ -2858,6 +3123,7 @@ unsafe fn present_search_bar_safe() {
             .or_else(|| st.monitors.first())
             .map_or(1.0, |m| m.spec.scale);
         if st.surf_search_bar.ensure_dims(w, h) {
+            st.surf_search_bar.set_liquid_origin(r.left, r.top, st.pal.liquid_glass);
             paint_search_bar(
                 &mut st.surf_search_bar,
                 &st.ui_text_ren,
@@ -2898,6 +3164,7 @@ unsafe fn present_search_panel_safe() {
         let alpha = spring_alpha(p);
         let host = st.hwnd_host;
         if st.surf_search_panel.ensure_dims(w, h) {
+            st.surf_search_panel.set_liquid_origin(r.left, r.top + dy, st.pal.liquid_glass);
             paint_search_panel(
                 &mut st.surf_search_panel,
                 &st.ui_text_ren,
@@ -5440,6 +5707,9 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER => {
             match wp {
+                TIMER_LIQUID_GLASS => {
+                    refresh_liquid_glass_safe();
+                }
                 TIMER_CLOCK => {
                     let (smoke, show_sec) = with_app(|st| (st.smoke_test, st.cfg.show_seconds)).unwrap_or((false, false));
                     if !smoke {

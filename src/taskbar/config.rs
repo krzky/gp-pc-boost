@@ -230,6 +230,7 @@ impl ThemePref {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GlassPref {
+    LiquidDark, // Apple Dark Liquid Glass (native Rust refractive glass engine, 0% Win11 box)
     System,
     Frosted,
     Solid,
@@ -238,6 +239,7 @@ pub enum GlassPref {
 impl GlassPref {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::LiquidDark => "liquid_dark",
             Self::System => "system",
             Self::Frosted => "frosted",
             Self::Solid => "solid",
@@ -246,6 +248,7 @@ impl GlassPref {
 
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::LiquidDark => "Liquid Glass",
             Self::System => "System",
             Self::Frosted => "Frosted Glass",
             Self::Solid => "Solid",
@@ -254,14 +257,16 @@ impl GlassPref {
 
     pub fn next(self) -> Self {
         match self {
+            Self::LiquidDark => Self::System,
             Self::System => Self::Frosted,
             Self::Frosted => Self::Solid,
-            Self::Solid => Self::System,
+            Self::Solid => Self::LiquidDark,
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "liquid_dark" | "liquid" | "liquid_glass" | "apple" | "refractive" => Some(Self::LiquidDark),
             "system" => Some(Self::System),
             "frosted" | "glass" | "acrylic" | "mica" => Some(Self::Frosted),
             "solid" | "opaque" => Some(Self::Solid),
@@ -394,7 +399,7 @@ impl Default for Config {
             align: AlignPref::System,
             multimon: MultiMonPref::System,
             theme: ThemePref::System,
-            glass: GlassPref::System,
+            glass: GlassPref::LiquidDark,
             autohide: false,
             status_autohide: true,
             gaming_mode: GamingModePref::Auto,
@@ -553,7 +558,7 @@ mod tests {
         assert_eq!(def.align, AlignPref::System);
         assert_eq!(def.multimon, MultiMonPref::System);
         assert_eq!(def.theme, ThemePref::System);
-        assert_eq!(def.glass, GlassPref::System);
+        assert_eq!(def.glass, GlassPref::LiquidDark);
         assert!(!def.autohide);
         assert!(def.status_autohide);
         assert_eq!(def.gaming_mode, GamingModePref::Auto);

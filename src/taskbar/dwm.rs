@@ -318,6 +318,10 @@ pub struct Surface {
     bits: *mut u32,
     pub w: i32,
     pub h: i32,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub liquid_mode: bool,
+    pub last_backdrop_hash: Option<u64>,
 }
 
 impl Default for Surface {
@@ -334,7 +338,18 @@ impl Surface {
             bits: null_mut(),
             w: 0,
             h: 0,
+            screen_x: 0,
+            screen_y: 0,
+            liquid_mode: false,
+            last_backdrop_hash: None,
         }
+    }
+
+    /// Configures live screen coordinates + Liquid Glass mode right before painting.
+    pub fn set_liquid_origin(&mut self, screen_x: i32, screen_y: i32, enabled: bool) {
+        self.screen_x = screen_x;
+        self.screen_y = screen_y;
+        self.liquid_mode = enabled;
     }
 
     pub unsafe fn ensure_dims(&mut self, w: i32, h: i32) -> bool {
@@ -403,12 +418,53 @@ impl Surface {
         self.pixels_mut().fill(0);
         let w = self.w;
         let h = self.h;
+        if self.liquid_mode {
+            let sx = self.screen_x;
+            let sy = self.screen_y;
+            let hash = crate::taskbar::liquid_glass::render_dark_liquid_glass(
+                self.pixels_mut(),
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                rad,
+                sx,
+                sy,
+                1.0,
+            );
+            self.last_backdrop_hash = hash;
+            return;
+        }
         self.fill_round_rect(0, 0, w, h, rad, fill_argb);
         self.stroke_round_rect(0, 0, w, h, rad, 1.0, border_argb);
         let inset = (rad.ceil() as i32).max(4);
         if w > inset * 2 && h > 4 && (top_sheen_argb >> 24) > 0 {
             self.fill_rect(inset, 1, w - inset * 2, 1, top_sheen_argb);
         }
+    }
+
+    /// Renders a morphing sub-pill (e.g. Spotlight Search Bar) with live Apple Dark Liquid Glass.
+    pub unsafe fn fill_liquid_pill(&mut self, x: i32, y: i32, w: i32, h: i32, rad: f32, alpha_mul: f32) {
+        let sw = self.w;
+        let sh = self.h;
+        let sx = self.screen_x;
+        let sy = self.screen_y;
+        let hash = crate::taskbar::liquid_glass::render_dark_liquid_glass(
+            self.pixels_mut(),
+            sw,
+            sh,
+            x,
+            y,
+            w,
+            h,
+            rad,
+            sx,
+            sy,
+            alpha_mul,
+        );
+        self.last_backdrop_hash = hash;
     }
 
     pub unsafe fn clear_glass(&mut self, argb_tint: u32, top_sheen_argb: u32) {

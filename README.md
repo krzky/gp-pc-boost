@@ -10,6 +10,7 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 
 ## Features (`gp-taskbar`)
 
+- **Apple Dark Liquid Glass Engine (Default)**: Native Rust refractive glass engine (`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` + live behind-window `BitBlt` + fast 3-pass separable Gaussian blur + optical perimeter lensing + smoked obsidian color grading + dual-arc Fresnel specular rim) across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Search Bar/Results, Tray Overflow, Settings Popup, and Tooltips — with **0% flat Windows 11 DWM box artifacts** and ~0.05% idle CPU (hash-gated refraction, 0% CPU in Gaming Mode). Switchable live to **System**, **Frosted Glass**, or **Solid** (screenshot-safe) anytime.
 - **Three Fluent 2 Layouts**: `Win12 Split` (floating app dock + floating status/clock/tray modules), `Unified Top`, and `Unified Bottom`.
 - **Hardware-VSync Spring Animations**: 60–240 Hz `DwmFlush()`-paced critically-damped springs for bar reveals, auto-hide glides, flyouts, and search morphing (0% idle CPU).
 - **Native Windows Fullscreen Gaming Mode**: Automatically suppresses all taskbar bars, popups, tooltips, and edge sensors per-monitor during exclusive or borderless fullscreen games (while ignoring normal maximized desktop windows). Pressing the **Windows key** immediately reveals the taskbar over anything.
@@ -37,7 +38,7 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 Settings are stored in `%APPDATA%\gp-pc-boost\taskbar.ini` and can be toggled live from the taskbar's **Settings** gear button or right-click menu:
 - Taskbar Size (`Compact`, `Small`, `Standard`, `Large`)
 - Layout (`Win12 Split`, `Unified Top`, `Unified Bottom`) & Dock Edge (`Top`, `Bottom`)
-- Theme (`System`, `Dark`, `Light`) & Glass Style (`System`, `Frosted Glass`, `Solid`)
+- Theme (`System`, `Dark`, `Light`) & Glass Style (`Liquid Glass` [Apple Dark Refractive], `System`, `Frosted Glass`, `Solid`)
 - Auto-Hide Dock, Status Strip (`Hover Edge` / `Always On`), and **Gaming Mode** (`Fullscreen` / `Off`)
 - Tray icon density, hover previews, clock seconds, Search, Task View, CPU/RAM telemetry, Show Desktop strip
 

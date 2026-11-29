@@ -55,6 +55,7 @@ pub enum HitZone {
 pub struct Palette {
     pub is_light: bool,
     pub transparent: bool,
+    pub liquid_glass: bool, // Apple Dark Liquid Glass refractive engine active
     pub mica_tint: u32,     // status plane frosted tint
     pub acrylic_tint: u32,  // dock / popup / tooltip frosted tint
     pub border_argb: u32,   // 1px anti-aliased pill outline
@@ -73,13 +74,39 @@ pub struct Palette {
 }
 
 pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
+    let accent = sys.accent_argb;
+    if cfg.glass == GlassPref::LiquidDark {
+        // Apple Dark Liquid Glass (macOS 26 Tahoe / iOS 26 Dark Liquid Glass obsidian optics)
+        return Palette {
+            is_light: false,
+            transparent: true,
+            liquid_glass: true,
+            mica_tint: 0xCC11_151F,
+            acrylic_tint: 0xD40F_131C,
+            border_argb: 0x4AFF_FFFF,
+            top_sheen: 0x48FF_FFFF,
+            hover_pill: 0x26FF_FFFF,
+            press_pill: 0x36FF_FFFF,
+            active_pill: 0x30FF_FFFF,
+            accent,
+            // Authentic Windows 11/12 Fluent Blue logo gradient
+            start_tiles: [0xFF60_CDFF, 0xFF28_A8EA, 0xFF00_78D4, 0xFF00_5FB8],
+            text: 0xFFF8_FAFF,
+            dim: 0xFFC6_D0DE,
+            divider: 0x2EFF_FFFF,
+            border_ref: 0x005C_5248,
+            good: 0xFF5E_E888,
+            warn: 0xFFFF_D666,
+        };
+    }
+
     let is_light = match cfg.theme {
         ThemePref::System => sys.light_theme,
         ThemePref::Dark => false,
         ThemePref::Light => true,
     };
-    let accent = sys.accent_argb;
     let transparent = match cfg.glass {
+        GlassPref::LiquidDark => true,
         GlassPref::System => sys.transparency,
         GlassPref::Frosted => true,
         GlassPref::Solid => false,
@@ -89,6 +116,7 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
         Palette {
             is_light: true,
             transparent,
+            liquid_glass: false,
             mica_tint: if transparent { 0xE6F3_F5FA } else { 0xFFF3_F4F6 },
             acrylic_tint: if transparent { 0xEEF8_FAFE } else { 0xFFF8_FAFC },
             border_argb: 0x2400_0000,
@@ -110,6 +138,7 @@ pub fn fluent_palette(cfg: &Config, sys: &SysPrefs) -> Palette {
         Palette {
             is_light: false,
             transparent,
+            liquid_glass: false,
             mica_tint: if transparent { 0xDE15_1822 } else { 0xFF1F_2128 },
             acrylic_tint: if transparent { 0xE811_141D } else { 0xFF1C_1E24 },
             border_argb: 0x30FF_FFFF,
@@ -1643,7 +1672,7 @@ pub fn compute_popup_layout(cfg: &Config, scale: f32) -> PopupLayout {
         (PopupAction::Alignment, "Alignment", cfg.align.display_name().into(), false),
         (PopupAction::Displays, "Displays", cfg.multimon.display_name().into(), false),
         (PopupAction::Theme, "Theme", cfg.theme.display_name().into(), false),
-        (PopupAction::Glass, "Glass Style", cfg.glass.display_name().into(), false),
+        (PopupAction::Glass, "Glass Style", cfg.glass.display_name().into(), cfg.glass == GlassPref::LiquidDark),
         (PopupAction::AutoHideDock, "Auto-Hide Dock", if cfg.autohide { "On" } else { "Off" }.into(), cfg.autohide),
         (
             PopupAction::BottomModules,
@@ -2024,10 +2053,29 @@ pub unsafe fn paint_preview(
     hover: PreviewHit,
     scale: f32,
 ) {
-    // Opaque Fluent 2 surface so DwmRegisterThumbnail composites cleanly at 60fps on top
-    let bg = if p.is_light { 0xFFF3_F5FA } else { 0xFF19_1C25 };
-    let card_bg = if p.is_light { 0xFFFF_FFFF } else { 0xFF21_2531 };
-    let well_bg = if p.is_light { 0xFFE6_EAF2 } else { 0xFF0E_1017 };
+    // Opaque surface so DwmRegisterThumbnail composites cleanly at 60fps on top
+    // (matches Apple Dark Liquid Glass obsidian tones when `p.liquid_glass` is active)
+    let bg = if p.liquid_glass {
+        0xFF0E_121B
+    } else if p.is_light {
+        0xFFF3_F5FA
+    } else {
+        0xFF19_1C25
+    };
+    let card_bg = if p.liquid_glass {
+        0xFF19_202E
+    } else if p.is_light {
+        0xFFFF_FFFF
+    } else {
+        0xFF21_2531
+    };
+    let well_bg = if p.liquid_glass {
+        0xFF09_0C12
+    } else if p.is_light {
+        0xFFE6_EAF2
+    } else {
+        0xFF0E_1017
+    };
     surf.clear_glass(bg, p.top_sheen);
     let s = |v: i32| sc(v, scale);
 
@@ -2533,7 +2581,13 @@ pub unsafe fn paint_coucou_hub(
     surf.clear_island(10.0 * scale, glass_bg, p.border_argb, p.top_sheen);
     let s = |v: i32| sc(v, scale);
     let pad = s(12);
-    let card_fill = if p.is_light { 0x1000_0000 } else { 0x12FF_FFFF };
+    let card_fill = if p.liquid_glass {
+        0x1AFF_FFFF
+    } else if p.is_light {
+        0x1000_0000
+    } else {
+        0x12FF_FFFF
+    };
     let (_, mood) = snap.pill_summary();
 
     // Header
@@ -2955,13 +3009,17 @@ pub unsafe fn paint_search_bar(
         (a << 24) | (argb & 0x00FF_FFFF)
     };
 
-    // Morphing Fluent 2 rounded pill body + 1px anti-aliased border + top specular sheen
-    let glass_bg = if p.is_light { 0xF5F8_FAFE } else { 0xF212_151E };
-    surf.fill_round_rect(cur_l, 0, pw, h, rad, mul_a(glass_bg, fade));
-    surf.stroke_round_rect(cur_l, 0, pw, h, rad, 1.0, mul_a(p.border_argb, fade));
-    let inset = (rad.ceil() as i32).max(4);
-    if pw > inset * 2 && h > 4 && (p.top_sheen >> 24) > 0 {
-        surf.fill_rect(cur_l + inset, 1, pw - inset * 2, 1, mul_a(p.top_sheen, fade));
+    // Morphing Liquid Glass or Fluent 2 rounded pill body + specular rim
+    if p.liquid_glass {
+        surf.fill_liquid_pill(cur_l, 0, pw, h, rad, fade);
+    } else {
+        let glass_bg = if p.is_light { 0xF5F8_FAFE } else { 0xF212_151E };
+        surf.fill_round_rect(cur_l, 0, pw, h, rad, mul_a(glass_bg, fade));
+        surf.stroke_round_rect(cur_l, 0, pw, h, rad, 1.0, mul_a(p.border_argb, fade));
+        let inset = (rad.ceil() as i32).max(4);
+        if pw > inset * 2 && h > 4 && (p.top_sheen >> 24) > 0 {
+            surf.fill_rect(cur_l + inset, 1, pw - inset * 2, 1, mul_a(p.top_sheen, fade));
+        }
     }
 
     // Signature Fluent 2 bottom accent focus line growing smoothly with the pill
