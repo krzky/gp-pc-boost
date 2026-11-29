@@ -61,6 +61,14 @@ cargo build --release
 .\gp-pc-boost.exe tune preview
 ```
 
+## Optional Coucou Companion Integration
+
+`gp-taskbar` supports live docked integration with **[Coucou](https://github.com/Louis-CFM/coucou)** by **Louis Raillé** (MIT source; brand, Mochi character, icons, and sounds reserved under upstream `LICENSE-ASSETS.md`).
+
+Because upstream forbids redistributing Coucou binaries or Mochi artwork, `gp-pc-boost` does not ship any Coucou package or signing keys. Instead, see:
+- **[`docs/COUCOU_INTEGRATION.md`](docs/COUCOU_INTEGRATION.md)** — full IPC spec + copy-paste prompt so you (or your AI coding assistant) can apply the exact taskbar integration to your own local clone of `Louis-CFM/coucou`.
+- **[`scripts/setup-coucou-self-signed.ps1`](scripts/setup-coucou-self-signed.ps1)** — generates a fresh local per-PC self-signed certificate on the fly at install time, signs your locally built `.msix` with an ephemeral random password (immediately wiped), and installs it cleanly.
+
 ## Credits & Upstream Projects
 
 This project would not exist without the work of these open-source authors:
