@@ -25,8 +25,8 @@ use windows_sys::Win32::{
 
 const WDA_NONE_FLAG: u32 = 0x0000_0000;
 const WDA_EXCLUDEFROMCAPTURE_FLAG: u32 = 0x0000_0011;
-const BLUR_PAD: i32 = 18;
-const BLUR_HALF_RADIUS: usize = 5; // 3 passes at 0.5x => ~15px smooth silky Apple Liquid Glass blur
+const BLUR_PAD: i32 = 16;
+const BLUR_HALF_RADIUS: usize = 4; // 3 passes at 0.5x => ~12px crisp Apple Liquid Glass blur
 
 /// Excludes (or re-includes) a top-level HWND from screen capture (`BitBlt` / DXGI) while keeping
 /// it 100% visible on the physical monitor so our refractive glass engine sees the real desktop behind it.
@@ -362,19 +362,19 @@ pub unsafe fn render_dark_liquid_glass(
             let sign_y = if py < cy { -1.0f32 } else { 1.0f32 };
             let row_off = yy as usize * stride;
 
-            // Apple Dark Smoked Obsidian Glass vertical tint gradient
-            // Slightly deeper on large flyouts for crisp text contrast, ultra-liquid on floating bars
+            // Apple Dark Smoked Obsidian Glass vertical tint gradient (~80% transparent = ~20% tint;
+            // ONLY the rounded glass box is translucent — icons & labels stay 100% crisp opaque on top!)
             let (tint_r, tint_g, tint_b, tint_a) = if is_flyout {
-                let r = lerp_f(22.0, 10.0, ny_norm);
-                let g = lerp_f(26.0, 13.0, ny_norm);
-                let b = lerp_f(36.0, 21.0, ny_norm);
-                let a = lerp_f(0.46, 0.58, ny_norm);
+                let r = lerp_f(20.0, 9.0, ny_norm);
+                let g = lerp_f(24.0, 12.0, ny_norm);
+                let b = lerp_f(34.0, 19.0, ny_norm);
+                let a = lerp_f(0.18, 0.25, ny_norm);
                 (r, g, b, a)
             } else {
-                let r = lerp_f(24.0, 10.0, ny_norm);
-                let g = lerp_f(29.0, 13.0, ny_norm);
-                let b = lerp_f(40.0, 22.0, ny_norm);
-                let a = lerp_f(0.35, 0.48, ny_norm);
+                let r = lerp_f(22.0, 9.0, ny_norm);
+                let g = lerp_f(27.0, 12.0, ny_norm);
+                let b = lerp_f(38.0, 20.0, ny_norm);
+                let a = lerp_f(0.16, 0.24, ny_norm);
                 (r, g, b, a)
             };
             // Subtle upper curved meniscus reflection (Apple Liquid Glass curved top surface)
@@ -423,11 +423,11 @@ pub unsafe fn render_dark_liquid_glass(
                     let mut bg_c = ((bg >> 8) & 0xFF) as f32;
                     let mut bb = (bg & 0xFF) as f32;
 
-                    // Apple Dark Liquid Glass vibrancy (+22% saturation boost so colors glow richly!)
+                    // Apple Dark Liquid Glass vibrancy (+26% saturation boost so colors glow vividly!)
                     let lum = br * 0.299 + bg_c * 0.587 + bb * 0.114;
-                    br = (lum + (br - lum) * 1.22).clamp(0.0, 255.0);
-                    bg_c = (lum + (bg_c - lum) * 1.22).clamp(0.0, 255.0);
-                    bb = (lum + (bb - lum) * 1.22).clamp(0.0, 255.0);
+                    br = (lum + (br - lum) * 1.26).clamp(0.0, 255.0);
+                    bg_c = (lum + (bg_c - lum) * 1.26).clamp(0.0, 255.0);
+                    bb = (lum + (bb - lum) * 1.26).clamp(0.0, 255.0);
 
                     // Smoked dark obsidian glass tint over the vibrant blurred desktop
                     let inv_t = 1.0 - tint_a;
