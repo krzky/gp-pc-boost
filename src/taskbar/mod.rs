@@ -812,8 +812,6 @@ pub fn run() {
             SetTimer(h_host, TIMER_CLOCK, 1000, None);
             if smoke_test {
                 SetTimer(h_host, TIMER_SMOKE_DONE, 1200, None);
-            } else if pal.liquid_glass {
-                SetTimer(h_host, TIMER_LIQUID_GLASS, 66, None);
             }
         }
         spawn_poller(telem, WM_APP_TELEM_CHANGED);
@@ -2211,11 +2209,7 @@ unsafe fn reapply_backdrops_safe() {
         }
     }
     if !host.is_null() && !smoke {
-        if liquid_glass {
-            SetTimer(host, TIMER_LIQUID_GLASS, 66, None);
-        } else {
-            KillTimer(host, TIMER_LIQUID_GLASS);
-        }
+        KillTimer(host, TIMER_LIQUID_GLASS);
     }
     present_all_safe();
     if pop_open {

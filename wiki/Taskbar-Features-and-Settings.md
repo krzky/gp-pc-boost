@@ -1,9 +1,8 @@
 # Taskbar Features & Settings
 
 ## 1. Apple Dark Liquid Glass Engine & Three Layouts
-- **Apple Dark Liquid Glass (Default `glass=liquid_dark`):** Native Rust behind-window refractive glass engine (`src/taskbar/liquid_glass.rs`) with live 3-pass separable Gaussian blur, optical edge lensing around curved capsule corners, vibrant smoked-obsidian dark glass tint, and dual-arc Fresnel specular rims — rendered with **0% flat Windows 11 DWM box, border, or shadow** across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Spotlight Search Bar & Results, System Tray Overflow, Settings Popup, and Tooltips.
-  - Hash-gated 15 fps background sweep (~0.05% idle CPU) and **0% CPU during Fullscreen Gaming Mode**.
-  - Because live behind-window refraction uses `WDA_EXCLUDEFROMCAPTURE` (which hides refractive windows from Snipping Tool), click **Glass Style** in Taskbar Settings anytime to switch to **Frosted Glass**, **System**, or **Solid** (screenshot-safe) — or launch with `--liquid`, `--frosted`, or `--solid`.
+- **Apple Dark Liquid Glass (Default `glass=liquid_dark`):** Native Rust 80%-transparent dark smoked obsidian glass (`src/taskbar/liquid_glass.rs`) with curved top meniscus reflection, subtle diagonal liquid sheen, and Apple's dual-arc Fresnel specular rim — rendered with **0% flat Windows 11 DWM box, border, or shadow**, **0% idle CPU**, **100% full-opacity icons & labels**, and **full Windows Snipping Tool / PrintScreen screenshot support** across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Spotlight Search Bar & Results, System Tray Overflow, Settings Popup, and Tooltips.
+  - Switch live to **System**, **Frosted Glass**, or **Solid** anytime under **Glass Style** in Taskbar Settings — or launch with `--liquid`, `--frosted`, or `--solid`.
 - Switch layouts live from the **Settings** gear icon (or right-click → **All Taskbar Settings...**):
   - **`Win12 Split`** — Floating App Dock on one edge (`Top` or `Bottom`) + floating Status / Search / Calendar / Telemetry / Tray modules on the opposite edge.
   - **`Unified Top`** — Single-edge 3-island bar pinned to the top of each monitor.
