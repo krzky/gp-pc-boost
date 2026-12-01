@@ -15,7 +15,7 @@
 2. Run it (per-user install, no admin needed; click **More info → Run anyway** on SmartScreen if prompted).
 3. Launch `gp-taskbar.exe` — it detects Coucou automatically.
 
-### Option B: Clone & Build Locally (To Import All 13 Custom Abilities Below)
+### Option B: Clone & Build Locally (To Import All 14 Custom Abilities Below)
 Install prerequisites first:
 - Git (`winget install Git.Git`)
 - Rust MSVC toolchain (`winget install Rustlang.Rustup`)
@@ -31,7 +31,7 @@ npm run tauri build
 
 ---
 
-## Step 2 — All 13 Custom Abilities You Can Import
+## Step 2 — All 14 Custom Abilities You Can Import
 
 | # | Ability | Modules | What It Does |
 |---|---|---|---|
@@ -48,6 +48,7 @@ npm run tauri build
 | 11 | **Universal File Shelf & Drag-Drop** | `shelf.rs`, `webview_drop.rs`, `session-drop.ts` | WebView2 native drag-drop from ALL Explorer views into `%USERPROFILE%\.coucou\shelf`, preserving original filenames on drag-out. |
 | 12 | **Global Shortcuts & Custom Sounds** | `shortcuts.rs`, `sounds.rs` | Opt-in `Ctrl+Alt+*` hotkeys (`RegisterHotKey`) and `%USERPROFILE%\.coucou\sounds` custom chime overrides. |
 | 13 | **Reactions & 4-Worker Runtime Cap** | `reactions.rs`, `lib.rs` | Interactive cheers/expressions + capped 4-worker Tokio runtime for minimal RAM on high-core CPUs. |
+| 14 | **Apple Dark Liquid Glass Engine** | `glass.rs`, `glass.ts`, `theme.ts`, `style.css` | 80%-transparent smoked obsidian `WS_EX_LAYERED` pane with dual-arc Fresnel rim, 0% flat Win11 DWM box, 0% idle CPU, live animation tracking, 100% Snipping Tool / PrintScreen screenshot support, and clean 96px left-gutter `.launch-card` styling. |
 
 ---
 

@@ -5,9 +5,9 @@
 ## Quick Navigation
 
 - **[Installation & Uninstall](Installation-and-Uninstall)** — 1-click Zip install, portable zero-install `.exe`, build from source, and clean stock taskbar restore.
-- **[Taskbar Features & Settings](Taskbar-Features-and-Settings)** — All 3 Fluent 2 layouts, VSync spring engine, multi-window grid/list picker, native Search, system tray drag/overflow, telemetry, and `taskbar.ini`.
+- **[Taskbar Features & Settings](Taskbar-Features-and-Settings)** — Apple Dark Liquid Glass (80% transparent, 100% screenshottable, 0% Win11 box), all 3 layouts, VSync spring engine, multi-window grid/list picker, Virtual Desktops switcher, native Search, system tray drag/overflow, telemetry, and `taskbar.ini`.
 - **[Gaming Mode & Windows Key](Gaming-Mode-and-Win-Key)** — Native per-monitor fullscreen suppression (exclusive & borderless games) + instant `Win`-key override.
-- **[Coucou Installation & AI Import Guide](Coucou-Installation-and-AI-Import-Guide)** — Step-by-step official Coucou installation, all 13 custom Windows abilities, copy-paste AI import prompt, and local self-signed MSIX certificate script.
+- **[Coucou Installation & AI Import Guide](Coucou-Installation-and-AI-Import-Guide)** — Step-by-step official Coucou installation, all 14 custom Windows abilities (including Apple Dark Liquid Glass), copy-paste AI import prompt, and local self-signed MSIX certificate script.
 - **[License & Credits](License-and-Credits)** — MIT source license, `LICENSE-ASSETS.md` brand/release policy, and full upstream author credits.
 
 ## Latest Download

@@ -103,6 +103,12 @@ Every custom ability built for the `gp-taskbar` + Coucou Windows setup is docume
 - Interactive Mochi reactions & widget cheers (`reactions.rs`).
 - Cap Tokio async runtime to `4` worker threads (instead of spawning 1 thread per logical CPU core) for minimal RAM & idle overhead.
 
+### 14. Apple Dark Liquid Glass Engine (`glass.rs`, `glass.ts`, `theme.ts`, `style.css`)
+- Replaces Windows 11's broken `ACCENT_ENABLE_BLURBEHIND` + stepped `SetWindowRgn` pane with a custom `WS_EX_LAYERED` per-pixel alpha dark glass pane (`DWMNCRP_DISABLED`, `DWMWCP_DONOTROUND`, `DWMWA_BORDER_COLOR = NONE`, `WDA_NONE`):
+  - **80% transparent** smoked obsidian rounded box (~20% alpha), curved top meniscus reflection, subtle diagonal sheen, and Apple dual-arc Fresnel specular rim — with **0% flat Windows 11 DWM box**, **0% idle CPU**, **100% opaque icons/Mochi/labels**, and **full Snipping Tool / PrintScreen screenshot support**.
+  - Tracks the island live on every animation frame (instead of hiding and flashing black on open/close/resize) and strips WebView2 opaque `backdrop-filter` stacking.
+  - Includes complete `.launch-*` CSS styling with `96px` left gutter padding for the **New Claude Code session** view so Mochi never overlaps the prompt bar.
+
 ---
 
 ## Part 3 — Copy-Paste Prompt for Any AI Coding Assistant
