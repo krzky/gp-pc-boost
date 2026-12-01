@@ -608,9 +608,21 @@ unsafe fn paint_window(hwnd: HWND, ui: &Ui) {
     ui.shape([SIDE_W, HEAD_H, WIN_W, HEAD_H + 1.0], 0.0, argb(BORDER, 255));
     ui.shape([SIDE_W, WIN_H - FOOT_H, WIN_W, WIN_H - FOOT_H + 1.0], 0.0, argb(BORDER, 255));
 
-    // Sidebar title & privilege badge
-    ui.text("GP PC Boost", [20.0, 18.0, SIDE_W - 16.0, 44.0], 19.0, 700, TEXT, DT_LEFT | DT_SINGLELINE);
-    ui.text("WinRust · Goose · Native", [20.0, 44.0, SIDE_W - 16.0, 62.0], 11.0, 400, DIM, DT_LEFT | DT_SINGLELINE);
+    // Sidebar brand header (embedded custom GP PC Boost icon + clean title & privilege badge)
+    let hi_brand = GetModuleHandleW(null());
+    let brand_ico = LoadImageW(hi_brand, 1 as *const u16, IMAGE_ICON, 36, 36, LR_DEFAULTCOLOR);
+    if !brand_ico.is_null() {
+        let bx = (18.0 * ui.s).round() as i32;
+        let by = (16.0 * ui.s).round() as i32;
+        let bsz = (36.0 * ui.s).round() as i32;
+        DrawIconEx(ui.dc, bx, by, brand_ico, bsz, bsz, 0, null_mut(), DI_NORMAL);
+        DestroyIcon(brand_ico);
+        ui.text("GP PC Boost", [62.0, 15.0, SIDE_W - 14.0, 39.0], 18.0, 700, TEXT, DT_LEFT | DT_SINGLELINE);
+        ui.text("Liquid Glass · v0.1.4", [62.0, 39.0, SIDE_W - 14.0, 56.0], 11.0, 400, DIM, DT_LEFT | DT_SINGLELINE);
+    } else {
+        ui.text("GP PC Boost", [20.0, 18.0, SIDE_W - 16.0, 44.0], 19.0, 700, TEXT, DT_LEFT | DT_SINGLELINE);
+        ui.text("Liquid Glass · Native · v0.1.4", [20.0, 44.0, SIDE_W - 16.0, 62.0], 11.0, 400, DIM, DT_LEFT | DT_SINGLELINE);
+    }
 
     let is_admin = data_opt.as_ref().map(|d| d.0).unwrap_or_else(elevated);
     if is_admin {
@@ -1564,10 +1576,13 @@ pub fn run_window() -> i32 {
         GdiplusStartup(&mut token, &input, null_mut());
         let hi = GetModuleHandleW(null());
         let cls = wide("GpPcBoostWindow");
+        let icon_big = LoadImageW(hi, 1 as *const u16, IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+        let icon_small = LoadImageW(hi, 1 as *const u16, IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hi,
+            hIcon: icon_big,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             lpszClassName: cls.as_ptr(),
             ..zeroed()
@@ -1582,7 +1597,7 @@ pub fn run_window() -> i32 {
             bottom: (WIN_H * s).round() as i32,
         };
         AdjustWindowRect(&mut r, style, 0);
-        let title = wide("GP PC Boost — WinRust Replacement & Speedup Manager");
+        let title = wide("GP PC Boost — Native Optimizer & Liquid Glass Taskbar");
         let hwnd = CreateWindowExW(
             0,
             cls.as_ptr(),
@@ -1599,6 +1614,12 @@ pub fn run_window() -> i32 {
         );
         if hwnd.is_null() {
             return 1;
+        }
+        if !icon_big.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon_big as isize);
+        }
+        if !icon_small.is_null() {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon_small as isize);
         }
         HWND_MAIN.store(hwnd as isize, Ordering::Relaxed);
         DwmSetWindowAttribute(hwnd, 20, &1i32 as *const i32 as *const _, 4);

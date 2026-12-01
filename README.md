@@ -1,4 +1,4 @@
-# gp-pc-boost
+# <img src="assets/gp-pc-boost.png" width="36" align="absmiddle" alt="GP PC Boost" /> gp-pc-boost
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Wiki](https://img.shields.io/badge/Docs-GitHub%20Wiki-blueviolet.svg)](https://github.com/krzky/gp-pc-boost/wiki)
@@ -21,14 +21,14 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 ## Install (Windows 10 / 11 x64)
 
 ### Option 1 — Quick Install from Releases (Recommended)
-1. Download **`gp-pc-boost-v0.1.3-windows-x64.zip`** from the [Releases](https://github.com/krzky/gp-pc-boost/releases) page.
+1. Download **`gp-pc-boost-v0.1.4-windows-x64.zip`** from the [Releases](https://github.com/krzky/gp-pc-boost/releases) page.
 2. Extract the zip anywhere and double-click **`Install-Taskbar.bat`**.
    - Installs `gp-taskbar.exe` (plus `gp-pc-boost-ui.exe` and `gp-pc-boost.exe`) into `%LOCALAPPDATA%\gp-pc-boost\bin`.
    - Registers automatic startup on login (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\gp-taskbar`) — no administrator rights required.
    - Launches `gp-taskbar.exe` immediately.
 
 ### Option 2 — Portable Zero-Install
-- Download **`gp-taskbar-v0.1.3-windows-x64.exe`** from [Releases](https://github.com/krzky/gp-pc-boost/releases) and double-click it directly.
+- Download **`gp-taskbar-v0.1.4-windows-x64.exe`** from [Releases](https://github.com/krzky/gp-pc-boost/releases) and double-click it directly.
 
 ### Uninstall / Restore Stock Windows Taskbar
 - Double-click **`Uninstall-Taskbar.bat`** (or run `gp-taskbar.exe --restore` to restore the stock Windows taskbar without uninstalling).
