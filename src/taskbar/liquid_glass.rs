@@ -25,8 +25,8 @@ use windows_sys::Win32::{
 
 const WDA_NONE_FLAG: u32 = 0x0000_0000;
 const WDA_EXCLUDEFROMCAPTURE_FLAG: u32 = 0x0000_0011;
-const BLUR_PAD: i32 = 16;
-const BLUR_HALF_RADIUS: usize = 4; // 3 passes at 0.5x => ~12px crisp Apple Liquid Glass blur
+const BLUR_PAD: i32 = 10;
+const BLUR_FULL_RADIUS: usize = 2; // 2 passes at full-res => crisp ~4px Apple Liquid Glass refraction (zero 54px milky smear!)
 
 /// Excludes (or re-includes) a top-level HWND from screen capture (`BitBlt` / DXGI) while keeping
 /// it 100% visible on the physical monitor so our refractive glass engine sees the real desktop behind it.
@@ -194,43 +194,31 @@ impl ScratchEngine {
     unsafe fn run_blur(&mut self, w: i32, h: i32) {
         let cw = (w + BLUR_PAD * 2) as usize;
         let ch = (h + BLUR_PAD * 2) as usize;
-        let bw = cw.div_ceil(2);
-        let bh = ch.div_ceil(2);
-        let need = bw * bh;
+        let need = cw * ch;
         if self.buf_a.len() < need {
             self.buf_a.resize(need, 0);
             self.buf_b.resize(need, 0);
         }
-        self.bw = bw;
-        self.bh = bh;
+        self.bw = cw;
+        self.bh = ch;
 
+        // Full-resolution copy into `buf_a` (0x00RRGGBB) so background shapes stay crisp & readable
         let stride = self.cap_w as usize;
         let src = slice::from_raw_parts(self.bits, stride * self.cap_h as usize);
-        for by in 0..bh {
-            let sy0 = (by * 2).min(ch - 1);
-            let sy1 = (sy0 + 1).min(ch - 1);
-            let row0 = sy0 * stride;
-            let row1 = sy1 * stride;
-            let drow = by * bw;
-            for bx in 0..bw {
-                let sx0 = (bx * 2).min(cw - 1);
-                let sx1 = (sx0 + 1).min(cw - 1);
-                let p0 = src[row0 + sx0];
-                let p1 = src[row0 + sx1];
-                let p2 = src[row1 + sx0];
-                let p3 = src[row1 + sx1];
-                let r = (((p0 >> 16) & 0xFF) + ((p1 >> 16) & 0xFF) + ((p2 >> 16) & 0xFF) + ((p3 >> 16) & 0xFF) + 2) >> 2;
-                let g = (((p0 >> 8) & 0xFF) + ((p1 >> 8) & 0xFF) + ((p2 >> 8) & 0xFF) + ((p3 >> 8) & 0xFF) + 2) >> 2;
-                let b = ((p0 & 0xFF) + (p1 & 0xFF) + (p2 & 0xFF) + (p3 & 0xFF) + 2) >> 2;
-                self.buf_a[drow + bx] = (r << 16) | (g << 8) | b;
+        for y in 0..ch {
+            let srow = y * stride;
+            let drow = y * cw;
+            for x in 0..cw {
+                self.buf_a[drow + x] = src[srow + x] & 0x00FF_FFFF;
             }
         }
 
-        let r = BLUR_HALF_RADIUS.min(bw.saturating_sub(1)).min(bh.saturating_sub(1));
+        // Light 2-pass full-res separable blur (sigma ~1.8px): crystal Apple Liquid Glass clarity
+        let r = BLUR_FULL_RADIUS.min(cw.saturating_sub(1)).min(ch.saturating_sub(1));
         if r > 0 {
-            for _ in 0..3 {
-                box_blur_h(&self.buf_a[..need], &mut self.buf_b[..need], bw, bh, r);
-                box_blur_v(&self.buf_b[..need], &mut self.buf_a[..need], bw, bh, r);
+            for _ in 0..2 {
+                box_blur_h(&self.buf_a[..need], &mut self.buf_b[..need], cw, ch, r);
+                box_blur_v(&self.buf_b[..need], &mut self.buf_a[..need], cw, ch, r);
             }
         }
         self.valid = true;
@@ -238,8 +226,8 @@ impl ScratchEngine {
 
     #[inline]
     fn sample_bilinear(&self, gx: f32, gy: f32) -> u32 {
-        let fx = (gx + BLUR_PAD as f32) * 0.5 - 0.25;
-        let fy = (gy + BLUR_PAD as f32) * 0.5 - 0.25;
+        let fx = gx + BLUR_PAD as f32;
+        let fy = gy + BLUR_PAD as f32;
         let max_x = self.bw.saturating_sub(1) as isize;
         let max_y = self.bh.saturating_sub(1) as isize;
         let x0 = (fx.floor() as isize).clamp(0, max_x) as usize;
@@ -362,19 +350,19 @@ pub unsafe fn render_dark_liquid_glass(
             let sign_y = if py < cy { -1.0f32 } else { 1.0f32 };
             let row_off = yy as usize * stride;
 
-            // Apple Dark Smoked Obsidian Glass vertical tint gradient (~80% transparent = ~20% tint;
+            // Apple Dark Smoked Obsidian Glass vertical tint gradient (80%+ transparent = ~15-20% tint;
             // ONLY the rounded glass box is translucent — icons & labels stay 100% crisp opaque on top!)
             let (tint_r, tint_g, tint_b, tint_a) = if is_flyout {
-                let r = lerp_f(20.0, 9.0, ny_norm);
-                let g = lerp_f(24.0, 12.0, ny_norm);
-                let b = lerp_f(34.0, 19.0, ny_norm);
-                let a = lerp_f(0.18, 0.25, ny_norm);
+                let r = lerp_f(18.0, 8.0, ny_norm);
+                let g = lerp_f(22.0, 11.0, ny_norm);
+                let b = lerp_f(32.0, 18.0, ny_norm);
+                let a = lerp_f(0.16, 0.22, ny_norm);
                 (r, g, b, a)
             } else {
-                let r = lerp_f(22.0, 9.0, ny_norm);
-                let g = lerp_f(27.0, 12.0, ny_norm);
-                let b = lerp_f(38.0, 20.0, ny_norm);
-                let a = lerp_f(0.16, 0.24, ny_norm);
+                let r = lerp_f(18.0, 8.0, ny_norm);
+                let g = lerp_f(22.0, 11.0, ny_norm);
+                let b = lerp_f(32.0, 18.0, ny_norm);
+                let a = lerp_f(0.14, 0.20, ny_norm);
                 (r, g, b, a)
             };
             // Subtle upper curved meniscus reflection (Apple Liquid Glass curved top surface)
@@ -436,8 +424,8 @@ pub unsafe fn render_dark_liquid_glass(
                     let mb = bb * inv_t + tint_b * tint_a;
                     (mr, mg, mb, 1.0f32)
                 } else {
-                    // Fallback smoked obsidian glass (headless smoke-test)
-                    (tint_r, tint_g, tint_b, 0.86f32)
+                    // Fallback 80% transparent dark glass (if capture is unavailable, e.g. secure desktop)
+                    (tint_r, tint_g, tint_b, 0.22f32)
                 };
 
                 // 2. Delicate liquid caustic sheen + curved top meniscus highlight
@@ -580,9 +568,9 @@ mod tests {
         // Extreme outside corner must remain 100% transparent (zero flat box!)
         assert_eq!(buf[0], 0);
         assert_eq!(buf[(w - 1) as usize], 0);
-        // Center pixel must be populated dark glass
+        // Center pixel must be populated dark translucent glass (~20% alpha in fallback or opaque refracted live)
         let center = buf[((h / 2) * w + (w / 2)) as usize];
-        assert!((center >> 24) > 150);
+        assert!((center >> 24) >= 40);
         // Top rim specular pixel must be brighter than center
         let top_rim = buf[(w + (w / 2)) as usize];
         let top_luma = ((top_rim >> 16) & 0xFF) + ((top_rim >> 8) & 0xFF) + (top_rim & 0xFF);
