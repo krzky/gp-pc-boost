@@ -3716,16 +3716,15 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
     InvalidateRect(hw, null(), 0);
 
     let mut new_thumbs = Vec::new();
+    let mut thumb_flags = vec![false; layout.cards.len()];
     if !layout.list_mode {
-        for card in &layout.cards {
-            if card.minimized || IsIconic(card.hwnd) != 0 {
-                // Minimized windows don't render live DWM frames; let the recessed well show the crisp app icon
-                continue;
-            }
+        for (idx, card) in layout.cards.iter().enumerate() {
+            // Register DWM thumbnails for ALL windows including minimized ones — Windows 10/11
+            // DWM retains the live cached frame for minimized windows just like the stock taskbar!
             let mut hthumb: isize = 0;
             if DwmRegisterThumbnail(hw, card.hwnd, &mut hthumb) == 0 && hthumb != 0 {
                 let mut src_sz = SIZE { cx: 0, cy: 0 };
-                let dest = if DwmQueryThumbnailSourceSize(hthumb, &mut src_sz) == 0 && src_sz.cx > 0 && src_sz.cy > 0 {
+                if DwmQueryThumbnailSourceSize(hthumb, &mut src_sz) == 0 && src_sz.cx > 0 && src_sz.cy > 0 {
                     let avail_w = (card.thumb_rect.right - card.thumb_rect.left).max(1) as f32;
                     let avail_h = (card.thumb_rect.bottom - card.thumb_rect.top).max(1) as f32;
                     let k = (avail_w / src_sz.cx as f32).min(avail_h / src_sz.cy as f32).min(1.0);
@@ -3733,26 +3732,36 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
                     let dh = (src_sz.cy as f32 * k).round().max(1.0) as i32;
                     let dx = card.thumb_rect.left + ((card.thumb_rect.right - card.thumb_rect.left) - dw) / 2;
                     let dy = card.thumb_rect.top + ((card.thumb_rect.bottom - card.thumb_rect.top) - dh) / 2;
-                    RECT { left: dx, top: dy, right: dx + dw, bottom: dy + dh }
+                    let dest = RECT { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
+                    let props = DWM_THUMBNAIL_PROPERTIES {
+                        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
+                        rcDestination: dest,
+                        rcSource: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                        opacity: 255,
+                        fVisible: 1,
+                        fSourceClientAreaOnly: 0,
+                    };
+                    if DwmUpdateThumbnailProperties(hthumb, &props) == 0 {
+                        thumb_flags[idx] = true;
+                        new_thumbs.push(hthumb);
+                    } else {
+                        let _ = DwmUnregisterThumbnail(hthumb);
+                    }
                 } else {
-                    card.thumb_rect
-                };
-                let props = DWM_THUMBNAIL_PROPERTIES {
-                    dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                    rcDestination: dest,
-                    rcSource: RECT { left: 0, top: 0, right: 0, bottom: 0 },
-                    opacity: 255,
-                    fVisible: 1,
-                    fSourceClientAreaOnly: 0,
-                };
-                let _ = DwmUpdateThumbnailProperties(hthumb, &props);
-                new_thumbs.push(hthumb);
+                    let _ = DwmUnregisterThumbnail(hthumb);
+                }
             }
         }
     }
     with_app(|st| {
         st.preview_thumbs = new_thumbs;
+        if let Some(ref mut lay) = st.preview_layout {
+            for (c, &has) in lay.cards.iter_mut().zip(thumb_flags.iter()) {
+                c.has_thumb = has;
+            }
+        }
     });
+    InvalidateRect(hw, null(), 0);
 }
 
 unsafe fn close_preview_safe() {

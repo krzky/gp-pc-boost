@@ -1905,6 +1905,7 @@ pub struct PreviewCard {
     pub title: String,
     pub active: bool,
     pub minimized: bool,
+    pub has_thumb: bool,
     pub card_rect: RECT,
     pub close_rect: RECT,
     pub thumb_rect: RECT,
@@ -1971,6 +1972,7 @@ pub fn compute_preview_layout(
                 title: e.title.clone(),
                 active: e.active,
                 minimized: e.minimized,
+                has_thumb: false,
                 card_rect,
                 close_rect,
                 thumb_rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
@@ -2009,6 +2011,7 @@ pub fn compute_preview_layout(
                 title: e.title.clone(),
                 active: e.active,
                 minimized: e.minimized,
+                has_thumb: false,
                 card_rect,
                 close_rect,
                 thumb_rect,
@@ -2185,37 +2188,39 @@ pub unsafe fn paint_preview(
         );
 
         // Recessed thumbnail well (live DWM thumbnail composites directly inside this rect;
-        // minimized or non-composited windows fall back cleanly to the app icon + title)
+        // only draw fallback icon + label when DWM has no thumbnail surface so text NEVER bleeds behind thumbnails!)
         let tr = c.thumb_rect;
         surf.fill_round_rect(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top, 5.0 * scale, well_bg);
-        let sub_text = if c.minimized { "Minimized" } else { c.title.as_str() };
-        if let Some(bmp) = icon_bmp {
-            let ix = tr.left + ((tr.right - tr.left) - bmp.w) / 2;
-            let iy = tr.top + ((tr.bottom - tr.top) - bmp.h) / 2 - s(8);
-            surf.blit_icon(ix, iy, bmp, 0.9);
-            text_ren.draw_text(
-                surf,
-                FontSlot::Small,
-                sub_text,
-                (tr.left + s(8)) as f32,
-                (iy + bmp.h + s(4)) as f32,
-                (tr.right - tr.left - s(16)).max(s(20)) as f32,
-                s(20) as f32,
-                p.dim,
-                TextAlign::Center,
-            );
-        } else {
-            text_ren.draw_text(
-                surf,
-                FontSlot::Small,
-                sub_text,
-                (tr.left + s(8)) as f32,
-                tr.top as f32,
-                (tr.right - tr.left - s(16)).max(s(20)) as f32,
-                (tr.bottom - tr.top) as f32,
-                p.dim,
-                TextAlign::Center,
-            );
+        if !c.has_thumb {
+            let sub_text = if c.minimized { "Minimized" } else { c.title.as_str() };
+            if let Some(bmp) = icon_bmp {
+                let ix = tr.left + ((tr.right - tr.left) - bmp.w) / 2;
+                let iy = tr.top + ((tr.bottom - tr.top) - bmp.h) / 2 - s(8);
+                surf.blit_icon(ix, iy, bmp, 0.9);
+                text_ren.draw_text(
+                    surf,
+                    FontSlot::Small,
+                    sub_text,
+                    (tr.left + s(8)) as f32,
+                    (iy + bmp.h + s(4)) as f32,
+                    (tr.right - tr.left - s(16)).max(s(20)) as f32,
+                    s(20) as f32,
+                    p.dim,
+                    TextAlign::Center,
+                );
+            } else {
+                text_ren.draw_text(
+                    surf,
+                    FontSlot::Small,
+                    sub_text,
+                    (tr.left + s(8)) as f32,
+                    tr.top as f32,
+                    (tr.right - tr.left - s(16)).max(s(20)) as f32,
+                    (tr.bottom - tr.top) as f32,
+                    p.dim,
+                    TextAlign::Center,
+                );
+            }
         }
     }
 }
