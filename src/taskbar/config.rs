@@ -7,15 +7,21 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LayoutMode {
-    Win12Split,    // Top/bottom status strip + floating app dock on opposite edge
-    UnifiedTop,    // Single-edge 3-island bar at top
-    UnifiedBottom, // Single-edge 3-island bar at bottom
+    Win12Split,         // Floating App Dock at top + floating Status/Info strip at bottom
+    Win12SplitReversed, // Floating App Dock at bottom + floating Status/Info strip at top
+    UnifiedTop,         // Single-edge 3-island bar at top
+    UnifiedBottom,      // Single-edge 3-island bar at bottom
 }
 
 impl LayoutMode {
+    pub fn is_split(self) -> bool {
+        matches!(self, Self::Win12Split | Self::Win12SplitReversed)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Win12Split => "win12_split",
+            Self::Win12SplitReversed => "win12_split_reversed",
             Self::UnifiedTop => "unified_top",
             Self::UnifiedBottom => "unified_bottom",
         }
@@ -24,14 +30,39 @@ impl LayoutMode {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Win12Split => "Win12 Split",
+            Self::Win12SplitReversed => "Split 12 Rev",
             Self::UnifiedTop => "Unified Top",
             Self::UnifiedBottom => "Unified Bottom",
         }
     }
 
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Win12Split => "Win12 Split (Dock Top · Info Bottom)",
+            Self::Win12SplitReversed => "Win12 Split Reversed (Dock Bottom · Info Top)",
+            Self::UnifiedTop => "Unified Top (Single Bar)",
+            Self::UnifiedBottom => "Unified Bottom (Single Bar)",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Win12Split => Self::Win12SplitReversed,
+            Self::Win12SplitReversed => Self::UnifiedTop,
+            Self::UnifiedTop => Self::UnifiedBottom,
+            Self::UnifiedBottom => Self::Win12Split,
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "win12_split" | "split" => Some(Self::Win12Split),
+            "win12_split" | "split" | "split12" => Some(Self::Win12Split),
+            "win12_split_reversed"
+            | "split_reversed"
+            | "split12_reversed"
+            | "split_rev"
+            | "split_flip"
+            | "reversed" => Some(Self::Win12SplitReversed),
             "unified_top" | "top" => Some(Self::UnifiedTop),
             "unified_bottom" | "bottom" => Some(Self::UnifiedBottom),
             _ => None,
@@ -420,6 +451,42 @@ fn parse_bool(v: &str) -> bool {
 }
 
 impl Config {
+    /// Effective screen edge for the App Dock (and opposite edge for Split 12 status info).
+    pub fn effective_dock_edge(&self) -> DockEdge {
+        match self.layout {
+            LayoutMode::Win12Split => DockEdge::Top,
+            LayoutMode::Win12SplitReversed => DockEdge::Bottom,
+            LayoutMode::UnifiedTop => DockEdge::Top,
+            LayoutMode::UnifiedBottom => DockEdge::Bottom,
+        }
+    }
+
+    /// Updates `layout` and keeps `dock_edge` synchronized for Split 12 modes.
+    pub fn set_layout(&mut self, layout: LayoutMode) {
+        self.layout = layout;
+        match layout {
+            LayoutMode::Win12Split => self.dock_edge = DockEdge::Top,
+            LayoutMode::Win12SplitReversed => self.dock_edge = DockEdge::Bottom,
+            LayoutMode::UnifiedTop | LayoutMode::UnifiedBottom => {}
+        }
+    }
+
+    /// Flips the active bar between Top and Bottom (reversing Split 12 or flipping Unified).
+    pub fn toggle_dock_edge(&mut self) {
+        match self.layout {
+            LayoutMode::Win12Split => self.set_layout(LayoutMode::Win12SplitReversed),
+            LayoutMode::Win12SplitReversed => self.set_layout(LayoutMode::Win12Split),
+            LayoutMode::UnifiedTop => {
+                self.layout = LayoutMode::UnifiedBottom;
+                self.dock_edge = DockEdge::Bottom;
+            }
+            LayoutMode::UnifiedBottom => {
+                self.layout = LayoutMode::UnifiedTop;
+                self.dock_edge = DockEdge::Top;
+            }
+        }
+    }
+
     pub fn to_ini(&self) -> String {
         format!(
             "layout={}\ndock_edge={}\ndock_size={}\nalign={}\nmultimon={}\ntheme={}\nglass={}\nautohide={}\nstatus_autohide={}\ngaming_mode={}\ntray_mode={}\nshow_previews={}\nshow_seconds={}\nshow_search={}\nshow_coucou={}\nshow_taskview={}\nshow_telemetry={}\nshow_desktop_btn={}\n",
@@ -446,6 +513,8 @@ impl Config {
 
     pub fn from_ini(text: &str) -> Self {
         let mut cfg = Self::default();
+        let mut explicit_reversed = false;
+        let mut explicit_dock_edge: Option<DockEdge> = None;
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -458,11 +527,15 @@ impl Config {
                 "layout" => {
                     if let Some(m) = LayoutMode::parse(v) {
                         cfg.layout = m;
+                        if m == LayoutMode::Win12SplitReversed {
+                            explicit_reversed = true;
+                        }
                     }
                 }
                 "dock_edge" => {
                     if let Some(e) = DockEdge::parse(v) {
                         cfg.dock_edge = e;
+                        explicit_dock_edge = Some(e);
                     }
                 }
                 "dock_size" | "size" => {
@@ -511,6 +584,15 @@ impl Config {
                 "show_desktop_btn" => cfg.show_desktop_btn = parse_bool(v),
                 _ => {}
             }
+        }
+        // Keep Split 12 and Split 12 Reversed cleanly synchronized with legacy `dock_edge` configs.
+        if explicit_reversed {
+            cfg.dock_edge = DockEdge::Bottom;
+        } else if cfg.layout == LayoutMode::Win12Split && explicit_dock_edge == Some(DockEdge::Bottom) {
+            cfg.layout = LayoutMode::Win12SplitReversed;
+            cfg.dock_edge = DockEdge::Bottom;
+        } else if cfg.layout == LayoutMode::Win12Split {
+            cfg.dock_edge = DockEdge::Top;
         }
         cfg
     }
@@ -589,5 +671,19 @@ mod tests {
         assert_eq!(Config::from_ini(&custom.to_ini()), custom);
         assert_eq!(GamingModePref::parse("fullscreen"), Some(GamingModePref::Auto));
         assert_eq!(GamingModePref::parse("off"), Some(GamingModePref::Off));
+
+        // Split 12 Reversed round-trip + legacy `dock_edge=bottom` migration + toggle symmetry
+        let mut rev = Config::default();
+        rev.set_layout(LayoutMode::Win12SplitReversed);
+        assert_eq!(rev.effective_dock_edge(), DockEdge::Bottom);
+        assert_eq!(Config::from_ini(&rev.to_ini()), rev);
+        let legacy = Config::from_ini("layout=win12_split\ndock_edge=bottom\n");
+        assert_eq!(legacy.layout, LayoutMode::Win12SplitReversed);
+        assert_eq!(legacy.effective_dock_edge(), DockEdge::Bottom);
+        assert_eq!(LayoutMode::parse("split_reversed"), Some(LayoutMode::Win12SplitReversed));
+        assert_eq!(LayoutMode::parse("split_flip"), Some(LayoutMode::Win12SplitReversed));
+        rev.toggle_dock_edge();
+        assert_eq!(rev.layout, LayoutMode::Win12Split);
+        assert_eq!(rev.effective_dock_edge(), DockEdge::Top);
     }
 }

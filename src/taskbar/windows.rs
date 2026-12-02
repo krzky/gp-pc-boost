@@ -1,7 +1,7 @@
 //! Multi-monitor enumeration, per-monitor window filtering, Taskband + MSIX pins, drag order & native actions.
 
 use crate::taskbar::{
-    config::DockSize,
+    config::{DockSize, LayoutMode},
     icons::{
         expand_env_vars, find_windowsapps_root, msix_manifest_info, package_family_from_full,
         parse_lnk_info, resolve_msix_packages,
@@ -1528,6 +1528,7 @@ pub enum TaskbarMenuCmd {
     ShowDesktop,
     TaskManager,
     RunDialog,
+    SetLayout(LayoutMode),
     SetDockSize(DockSize),
     ToggleStatusAutoHide,
     ToggleDockAutoHide,
@@ -1541,10 +1542,12 @@ pub enum TaskbarMenuCmd {
     RestoreStock,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn show_taskbar_context_menu(
     owner: HWND,
     screen_x: i32,
     screen_y: i32,
+    layout: LayoutMode,
     dock_size: DockSize,
     dock_autohide: bool,
     status_autohide: bool,
@@ -1555,6 +1558,22 @@ pub unsafe fn show_taskbar_context_menu(
     let menu = CreatePopupMenu();
     if menu.is_null() {
         return TaskbarMenuCmd::None;
+    }
+    let layout_sub = CreatePopupMenu();
+    if !layout_sub.is_null() {
+        for (id, mode) in [
+            (30usize, LayoutMode::Win12Split),
+            (31, LayoutMode::Win12SplitReversed),
+            (32, LayoutMode::UnifiedTop),
+            (33, LayoutMode::UnifiedBottom),
+        ] {
+            AppendMenuW(
+                layout_sub,
+                MF_STRING | if layout == mode { MF_CHECKED } else { 0 },
+                id,
+                wide(mode.menu_label()).as_ptr(),
+            );
+        }
     }
     let size_sub = CreatePopupMenu();
     if !size_sub.is_null() {
@@ -1577,6 +1596,9 @@ pub unsafe fn show_taskbar_context_menu(
     AppendMenuW(menu, MF_STRING, 2, wide("Task Manager").as_ptr());
     AppendMenuW(menu, MF_STRING, 3, wide("Run... (Win+R)").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    if !layout_sub.is_null() {
+        AppendMenuW(menu, MF_POPUP, layout_sub as usize, wide("Layout").as_ptr());
+    }
     if !size_sub.is_null() {
         AppendMenuW(menu, MF_POPUP, size_sub as usize, wide("Taskbar Size").as_ptr());
     }
@@ -1639,6 +1661,10 @@ pub unsafe fn show_taskbar_context_menu(
         21 => TaskbarMenuCmd::SetDockSize(DockSize::Small),
         22 => TaskbarMenuCmd::SetDockSize(DockSize::Standard),
         23 => TaskbarMenuCmd::SetDockSize(DockSize::Large),
+        30 => TaskbarMenuCmd::SetLayout(LayoutMode::Win12Split),
+        31 => TaskbarMenuCmd::SetLayout(LayoutMode::Win12SplitReversed),
+        32 => TaskbarMenuCmd::SetLayout(LayoutMode::UnifiedTop),
+        33 => TaskbarMenuCmd::SetLayout(LayoutMode::UnifiedBottom),
         _ => TaskbarMenuCmd::None,
     }
 }

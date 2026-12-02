@@ -242,15 +242,17 @@ pub fn compute_monitor_layout(
     };
 
     match cfg.layout {
-        LayoutMode::Win12Split => {
+        LayoutMode::Win12Split | LayoutMode::Win12SplitReversed => {
+            let eff_edge = cfg.effective_dock_edge();
             if mon.primary {
-                // Primary Split Plane: App Dock sits on `cfg.dock_edge`, Status Plane sits on the opposite edge
+                // Primary Split Plane: App Dock sits on `eff_edge` (Top in Split 12, Bottom in Split 12 Reversed),
+                // Status/Info Plane sits on the opposite edge.
                 let th = s(TOP_STRIP_H);
                 let tgap = s(EDGE_GAP);
                 let dock_h = s(dock_prim_h);
                 let dgap = s(if dock_prim_h <= 36 { 8 } else { DOCK_GAP });
                 let status_res = if cfg.status_autohide { 0 } else { tgap + th + s(4) };
-                let (status_y, dock_y, work_top_reserve, work_bottom_reserve) = match cfg.dock_edge {
+                let (status_y, dock_y, work_top_reserve, work_bottom_reserve) = match eff_edge {
                     DockEdge::Top => (
                         m.bottom - th - tgap,
                         m.top + dgap,
@@ -491,12 +493,12 @@ pub fn compute_monitor_layout(
                     work_bottom_reserve,
                 }
             } else {
-                // Secondary monitor: Dock on `cfg.dock_edge`, Mini Clock on opposite edge
+                // Secondary monitor: Dock on `eff_edge`, Mini Clock on opposite edge
                 let th = s(TOP_MINI_H);
                 let tgap = s(EDGE_GAP);
                 let dock_h = s(dock_sec_h);
                 let dgap = s(if dock_sec_h <= 34 { 8 } else { DOCK_GAP });
-                let (clock_y, dock_y, work_top_reserve, work_bottom_reserve) = match cfg.dock_edge {
+                let (clock_y, dock_y, work_top_reserve, work_bottom_reserve) = match eff_edge {
                     DockEdge::Top => (m.bottom - th - tgap, m.top + dgap, dgap + dock_h + s(4), 0),
                     DockEdge::Bottom => (m.top + tgap, m.bottom - dock_h - dgap, 0, dgap + dock_h + s(4)),
                 };
@@ -1668,7 +1670,12 @@ pub fn compute_popup_layout(cfg: &Config, scale: f32) -> PopupLayout {
     let left_rows: [(PopupAction, &'static str, String, bool); 10] = [
         (PopupAction::TaskbarSize, "Taskbar Size", cfg.dock_size.display_name().into(), true),
         (PopupAction::Layout, "Layout", cfg.layout.display_name().into(), true),
-        (PopupAction::DockEdge, "Dock Edge", cfg.dock_edge.display_name().into(), false),
+        (
+            PopupAction::DockEdge,
+            "Dock Edge",
+            cfg.effective_dock_edge().display_name().into(),
+            cfg.layout == LayoutMode::Win12SplitReversed,
+        ),
         (PopupAction::Alignment, "Alignment", cfg.align.display_name().into(), false),
         (PopupAction::Displays, "Displays", cfg.multimon.display_name().into(), false),
         (PopupAction::Theme, "Theme", cfg.theme.display_name().into(), false),
@@ -3742,37 +3749,41 @@ mod tests {
         };
         let sys = SysPrefs::default();
 
-        for mode in [LayoutMode::Win12Split, LayoutMode::UnifiedTop, LayoutMode::UnifiedBottom] {
-            for edge in [DockEdge::Top, DockEdge::Bottom] {
-                let cfg = Config { layout: mode, dock_edge: edge, ..Config::default() };
-                for mon in [mon1, mon2] {
-                    let lay = compute_monitor_layout(&mon, &cfg, &sys, 8, 4, true, false, false, test_telem(), "Editor", "21:10", "Mochi", None);
-                    if let (Some(tl), Some(tc), Some(tr)) = (lay.top_left, lay.top_center, lay.top_right) {
-                        assert!(tl.right < tc.left, "tl {:?} >= tc {:?}", (tl.left, tl.right), (tc.left, tc.right));
-                        assert!(tc.right < tr.left, "tc {:?} >= tr {:?}", (tc.left, tc.right), (tr.left, tr.right));
-                        if mon.primary && cfg.show_coucou {
-                            let cr = lay.coucou_rect.expect("primary Win12Split must place Coucou beside Calendar");
-                            assert!(cr.left > lay.clock_rect.right, "Coucou must sit beside clock without overlapping");
-                        }
+        for mode in [
+            LayoutMode::Win12Split,
+            LayoutMode::Win12SplitReversed,
+            LayoutMode::UnifiedTop,
+            LayoutMode::UnifiedBottom,
+        ] {
+            let mut cfg = Config::default();
+            cfg.set_layout(mode);
+            for mon in [mon1, mon2] {
+                let lay = compute_monitor_layout(&mon, &cfg, &sys, 8, 4, true, false, false, test_telem(), "Editor", "21:10", "Mochi", None);
+                if let (Some(tl), Some(tc), Some(tr)) = (lay.top_left, lay.top_center, lay.top_right) {
+                    assert!(tl.right < tc.left, "tl {:?} >= tc {:?}", (tl.left, tl.right), (tc.left, tc.right));
+                    assert!(tc.right < tr.left, "tc {:?} >= tr {:?}", (tc.left, tc.right), (tr.left, tr.right));
+                    if mon.primary && cfg.show_coucou {
+                        let cr = lay.coucou_rect.expect("primary split mode must place Coucou beside Calendar");
+                        assert!(cr.left > lay.clock_rect.right, "Coucou must sit beside clock without overlapping");
                     }
-                    if let Some(dk) = lay.dock {
-                        assert!(dk.left >= mon.rect.left && dk.right <= mon.rect.right);
-                        assert!(dk.top >= mon.rect.top && dk.bottom <= mon.rect.bottom);
+                }
+                if let Some(dk) = lay.dock {
+                    assert!(dk.left >= mon.rect.left && dk.right <= mon.rect.right);
+                    assert!(dk.top >= mon.rect.top && dk.bottom <= mon.rect.bottom);
+                    if mode.is_split() {
+                        let mid_y = (mon.rect.top + mon.rect.bottom) / 2;
                         if mode == LayoutMode::Win12Split {
-                            let mid_y = (mon.rect.top + mon.rect.bottom) / 2;
-                            if edge == DockEdge::Top {
-                                assert!(dk.top < mid_y, "DockEdge::Top must place dock in top half");
-                                assert!(lay.top_center.unwrap().top > mid_y, "DockEdge::Top must place status in bottom half");
-                            } else {
-                                assert!(dk.top > mid_y, "DockEdge::Bottom must place dock in bottom half");
-                                assert!(lay.top_center.unwrap().top < mid_y, "DockEdge::Bottom must place status in top half");
-                            }
-                            if mon.primary {
-                                // Split mode must never hit-test TopCenter's clock_rect inside TopRight
-                                let cx = (lay.clock_rect.left + lay.clock_rect.right) / 2;
-                                let cy = (lay.clock_rect.top + lay.clock_rect.bottom) / 2;
-                                assert_ne!(hit_test(SurfaceKind::TopRight, &lay, cx, cy, 8), HitZone::Clock);
-                            }
+                            assert!(dk.top < mid_y, "Win12Split must place dock in top half");
+                            assert!(lay.top_center.unwrap().top > mid_y, "Win12Split must place status in bottom half");
+                        } else {
+                            assert!(dk.top > mid_y, "Win12SplitReversed must place dock in bottom half");
+                            assert!(lay.top_center.unwrap().top < mid_y, "Win12SplitReversed must place status in top half");
+                        }
+                        if mon.primary {
+                            // Split mode must never hit-test TopCenter's clock_rect inside TopRight
+                            let cx = (lay.clock_rect.left + lay.clock_rect.right) / 2;
+                            let cy = (lay.clock_rect.top + lay.clock_rect.bottom) / 2;
+                            assert_ne!(hit_test(SurfaceKind::TopRight, &lay, cx, cy, 8), HitZone::Clock);
                         }
                     }
                 }

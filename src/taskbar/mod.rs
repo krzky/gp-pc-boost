@@ -441,9 +441,12 @@ pub fn run() {
         let mut cfg = load_config();
         for arg in env::args() {
             match arg.as_str() {
-                "--top" => cfg.layout = LayoutMode::UnifiedTop,
-                "--bottom" => cfg.layout = LayoutMode::UnifiedBottom,
-                "--split" => cfg.layout = LayoutMode::Win12Split,
+                "--top" => cfg.set_layout(LayoutMode::UnifiedTop),
+                "--bottom" => cfg.set_layout(LayoutMode::UnifiedBottom),
+                "--split" => cfg.set_layout(LayoutMode::Win12Split),
+                "--split-reversed" | "--split-rev" | "--split-flip" | "--split-bottom" => {
+                    cfg.set_layout(LayoutMode::Win12SplitReversed)
+                }
                 "--compact" => cfg.dock_size = DockSize::Compact,
                 "--small" => cfg.dock_size = DockSize::Small,
                 "--standard" => cfg.dock_size = DockSize::Standard,
@@ -1032,7 +1035,8 @@ impl AppState {
 
 fn coucou_dock_cmd_payload(cfg: &Config, cmd: &str) -> String {
     let (edge, own_wake) = match cfg.layout {
-        LayoutMode::Win12Split => (if cfg.dock_edge == DockEdge::Bottom { "top" } else { "bottom" }, false),
+        LayoutMode::Win12Split => ("bottom", false),
+        LayoutMode::Win12SplitReversed => ("top", false),
         LayoutMode::UnifiedTop => ("bottom", true),
         LayoutMode::UnifiedBottom => ("top", true),
     };
@@ -1096,7 +1100,7 @@ unsafe fn apply_coucou_live_state_safe(new_live: CoucouLiveState) {
         }
         let prev = st.coucou_live;
         st.coucou_live = new_live;
-        if st.cfg.layout == LayoutMode::Win12Split && st.cfg.gaming_mode != GamingModePref::Off && new_live.mode != 0 {
+        if st.cfg.layout.is_split() && st.cfg.gaming_mode != GamingModePref::Off && new_live.mode != 0 {
             let own_pid = std::process::id();
             let target_fs = st.monitors.iter().any(|m| {
                 m.spec.hmon == new_live.hmon && (m.fullscreen || detect_fullscreen_on_monitor(m.spec.hmon, own_pid))
@@ -1109,11 +1113,11 @@ unsafe fn apply_coucou_live_state_safe(new_live: CoucouLiveState) {
         }
         // If Search is currently open on the same edge (Win12Split) and Coucou tried to wake up,
         // keep Search strictly on top and politely tuck Coucou back away so it NEVER covers Search!
-        if st.cfg.layout == LayoutMode::Win12Split && st.search_open && new_live.mode != 0 {
+        if st.cfg.layout.is_split() && st.search_open && new_live.mode != 0 {
             keep_search_on_top = Some((st.hwnd_search_bar, st.hwnd_search_panel));
             return;
         }
-        if st.cfg.layout != LayoutMode::Win12Split {
+        if !st.cfg.layout.is_split() {
             return;
         }
         let telem = st.telem.snapshot();
@@ -1259,7 +1263,7 @@ fn cursor_on_status_strip(pt: POINT, m: &MonWindows, cfg: &Config, coucou_live: 
     if coucou_live.mode != 0 && coucou_live.hmon == m.spec.hmon {
         let h_band = sc(if coucou_live.mode == 2 { 380 } else { 56 }, m.spec.scale);
         let in_x = pt.x >= coucou_live.left - sc(20, m.spec.scale) && pt.x <= coucou_live.right + sc(20, m.spec.scale);
-        let in_y = if cfg.dock_edge == DockEdge::Bottom {
+        let in_y = if cfg.effective_dock_edge() == DockEdge::Bottom {
             pt.y >= m.spec.rect.top && pt.y <= m.spec.rect.top + h_band
         } else {
             pt.y >= m.spec.rect.bottom - h_band && pt.y <= m.spec.rect.bottom
@@ -1273,7 +1277,7 @@ fn cursor_on_status_strip(pt: POINT, m: &MonWindows, cfg: &Config, coucou_live: 
     if !in_x {
         return false;
     }
-    if cfg.dock_edge == DockEdge::Bottom {
+    if cfg.effective_dock_edge() == DockEdge::Bottom {
         pt.y >= m.spec.rect.top && pt.y <= m.spec.rect.top + edge_band
     } else {
         pt.y >= m.spec.rect.bottom - edge_band && pt.y <= m.spec.rect.bottom
@@ -1285,7 +1289,7 @@ fn cursor_on_dock_strip(pt: POINT, m: &MonWindows, cfg: &Config) -> bool {
     if m.lay.dock.is_some_and(|r| pt_near_rect(pt, r, pad)) {
         return true;
     }
-    if cfg.layout != LayoutMode::Win12Split {
+    if !cfg.layout.is_split() {
         for ro in [m.lay.top_left, m.lay.top_right] {
             if let Some(r) = ro
                 && pt_near_rect(pt, r, pad)
@@ -1293,14 +1297,14 @@ fn cursor_on_dock_strip(pt: POINT, m: &MonWindows, cfg: &Config) -> bool {
                 return true;
             }
         }
-        let edge_band = sc(6, m.spec.scale);
-        let in_x = pt.x >= m.spec.rect.left && pt.x < m.spec.rect.right;
-        if in_x {
-            if cfg.layout == LayoutMode::UnifiedTop {
-                return pt.y >= m.spec.rect.top && pt.y <= m.spec.rect.top + edge_band;
-            } else {
-                return pt.y >= m.spec.rect.bottom - edge_band && pt.y <= m.spec.rect.bottom;
-            }
+    }
+    let edge_band = sc(6, m.spec.scale);
+    let in_x = pt.x >= m.spec.rect.left && pt.x < m.spec.rect.right;
+    if in_x {
+        if cfg.effective_dock_edge() == DockEdge::Top {
+            return pt.y >= m.spec.rect.top && pt.y <= m.spec.rect.top + edge_band;
+        } else {
+            return pt.y >= m.spec.rect.bottom - edge_band && pt.y <= m.spec.rect.bottom;
         }
     }
     false
@@ -1360,7 +1364,7 @@ unsafe fn rebuild_monitors_safe() {
         st.pressed = None;
         st.tip_target = None;
         st.tracking_hwnd = null_mut();
-        if st.cfg.layout != LayoutMode::Win12Split {
+        if !st.cfg.layout.is_split() {
             st.coucou_live = CoucouLiveState::default();
         }
         let (mm_on, mm_mode) = st.effective_mm_mode();
@@ -1521,7 +1525,7 @@ unsafe fn rebuild_monitors_safe() {
         }
 
         let keep_visible_for_popup = with_app(|st| st.popup_open).unwrap_or(false);
-        let status_split_auto = snap.cfg.layout == LayoutMode::Win12Split
+        let status_split_auto = snap.cfg.layout.is_split()
             && snap.cfg.status_autohide
             && !snap.smoke_test
             && !keep_visible_for_popup;
@@ -1529,7 +1533,7 @@ unsafe fn rebuild_monitors_safe() {
         let init_p = if dock_start_hidden { 0.0 } else { 1.0 };
         let init_status_p = if status_split_auto {
             0.0
-        } else if snap.cfg.layout == LayoutMode::Win12Split {
+        } else if snap.cfg.layout.is_split() {
             1.0
         } else {
             init_p
@@ -1572,7 +1576,7 @@ unsafe fn rebuild_monitors_safe() {
                 position_status_sensor(&mw, &snap.cfg);
                 sensors_to_show.push(mw.hwnd_status_sensor);
             }
-        } else if !dock_start_hidden || snap.cfg.layout == LayoutMode::Win12Split {
+        } else if !dock_start_hidden || snap.cfg.layout.is_split() {
             for hw in mw.status_bars() {
                 if !hw.is_null() {
                     bars_to_show.push(hw);
@@ -1705,7 +1709,7 @@ unsafe fn present_bar_safe(idx: usize, kind: SurfaceKind) {
         }
         let w = (r.right - r.left).max(1);
         let h = (r.bottom - r.top).max(1);
-        let p_val = if kind == SurfaceKind::Dock || st.cfg.layout != LayoutMode::Win12Split {
+        let p_val = if kind == SurfaceKind::Dock || !st.cfg.layout.is_split() {
             st.monitors[idx].anim_spring.value
         } else {
             st.monitors[idx].status_spring.value
@@ -2029,7 +2033,7 @@ unsafe fn refresh_tray_layout_safe() {
                 if !st.monitors[idx].hwnd_tc.is_null() {
                     to_present.push((idx, SurfaceKind::TopCenter));
                 }
-                if st.cfg.layout != LayoutMode::Win12Split && !st.monitors[idx].hwnd_dock.is_null() {
+                if !st.cfg.layout.is_split() && !st.monitors[idx].hwnd_dock.is_null() {
                     to_present.push((idx, SurfaceKind::Dock));
                 }
             }
@@ -2262,7 +2266,7 @@ unsafe fn refresh_liquid_glass_safe() {
             let status_vis = m.status_spring.value > 0.01;
             let dock_vis = m.anim_spring.value > 0.01;
             let tc_x = m.tc_x_spring.value.round() as i32;
-            let is_split = st.cfg.layout == LayoutMode::Win12Split;
+            let is_split = st.cfg.layout.is_split();
 
             for (kind, hw, rect_opt, surf) in [
                 (SurfaceKind::TopLeft, m.hwnd_tl, m.lay.top_left, &m.surf_tl),
@@ -2462,7 +2466,7 @@ unsafe fn close_popup_safe() {
             st.popup_hover = None;
             st.popup_spring.spring_to(0.0, MOTION_COLLAPSE);
             st.pacer.wake();
-            let sched_status = st.cfg.layout == LayoutMode::Win12Split
+            let sched_status = st.cfg.layout.is_split()
                 && st.cfg.status_autohide
                 && st.coucou_live.mode == 0
                 && !st.menu_open
@@ -2662,7 +2666,7 @@ unsafe fn close_tray_fly_safe() {
             st.tray_fly_hover = None;
             st.tray_fly_spring.spring_to(0.0, MOTION_COLLAPSE);
             st.pacer.wake();
-            let sched_status = st.cfg.layout == LayoutMode::Win12Split
+            let sched_status = st.cfg.layout.is_split()
                 && st.cfg.status_autohide
                 && !st.menu_open
                 && !st.popup_open
@@ -2803,7 +2807,7 @@ unsafe fn close_coucou_hub_safe() {
             st.coucou_hub_hover = None;
             st.coucou_hub_spring.spring_to(0.0, MOTION_COLLAPSE);
             st.pacer.wake();
-            let sched_status = st.cfg.layout == LayoutMode::Win12Split
+            let sched_status = st.cfg.layout.is_split()
                 && st.cfg.status_autohide
                 && !st.menu_open
                 && !st.popup_open
@@ -3215,7 +3219,7 @@ unsafe fn open_search_bar_safe(mon_idx: usize) {
         let mi = if mon_idx < st.monitors.len() { mon_idx } else { 0 };
         let m = st.monitors.get(mi)?;
         let bl = compute_search_bar_layout(&m.spec, &m.lay);
-        let hwnd_replaced = if st.cfg.layout == LayoutMode::Win12Split { m.hwnd_tc } else { m.hwnd_dock };
+        let hwnd_replaced = if st.cfg.layout.is_split() { m.hwnd_tc } else { m.hwnd_dock };
         let was_open = st.search_open;
         st.search_mon = mi;
         st.search_query.clear();
@@ -3234,7 +3238,7 @@ unsafe fn open_search_bar_safe(mon_idx: usize) {
         st.search_panel_spring.spring_to(1.0, MOTION_EXPAND);
         st.pacer.wake();
         st.search_caret_on = true;
-        let hide_coucou = st.cfg.layout == LayoutMode::Win12Split && st.coucou.snapshot().running;
+        let hide_coucou = st.cfg.layout.is_split() && st.coucou.snapshot().running;
         Some((st.hwnd_search_bar, st.hwnd_search_panel, st.host_hwnd(), hwnd_replaced, hide_coucou))
     })
     .flatten();
@@ -3839,7 +3843,7 @@ unsafe fn hide_tooltip_safe() {
 
 unsafe fn start_mon_anim_safe(mon_idx: usize, target: f32) {
     let (show_bars, sensor_to_hide) = with_app(|st| {
-        let split = st.cfg.layout == LayoutMode::Win12Split;
+        let split = st.cfg.layout.is_split();
         let Some(m) = st.monitors.get_mut(mon_idx) else {
             return (Vec::new(), null_mut());
         };
@@ -4005,7 +4009,7 @@ unsafe fn step_vsync_springs_safe() {
 
     let Some((mon_steps, fly_steps, paint_search_bar, search_close)) = with_app(|st| {
         let dt = st.pacer.take_dt();
-        let split = st.cfg.layout == LayoutMode::Win12Split;
+        let split = st.cfg.layout.is_split();
         let dock_auto = st.cfg.autohide && !st.smoke_test;
         let status_auto = split && st.cfg.status_autohide && !st.smoke_test;
         let mut any_running = false;
@@ -4216,7 +4220,7 @@ unsafe fn step_vsync_springs_safe() {
             let have_pt = GetCursorPos(&mut pt) != 0;
             let on_status = have_pt && st.monitors.iter().any(|m| cursor_on_status_strip(pt, m, &st.cfg, st.coucou_live));
             let on_dock = have_pt && st.monitors.iter().any(|m| cursor_on_dock_strip(pt, m, &st.cfg));
-            let sched_status = st.cfg.layout == LayoutMode::Win12Split
+            let sched_status = st.cfg.layout.is_split()
                 && st.cfg.status_autohide
                 && !st.popup_open
                 && !st.menu_open
@@ -4227,7 +4231,7 @@ unsafe fn step_vsync_springs_safe() {
                 if m.fullscreen {
                     return None;
                 }
-                if st.cfg.layout == LayoutMode::Win12Split {
+                if st.cfg.layout.is_split() {
                     if !m.hwnd_tc.is_null()
                         && !st.coucou_full_covering(m.spec.hmon)
                         && (!st.cfg.status_autohide || m.status_spring.value > 0.5)
@@ -4417,12 +4421,10 @@ unsafe fn write_smoke_report() {
 }
 
 unsafe fn position_sensor(m: &MonWindows, cfg: &Config) {
-    let y = match cfg.layout {
-        LayoutMode::UnifiedBottom => m.spec.rect.bottom - 3,
-        LayoutMode::UnifiedTop => m.spec.rect.top,
-        LayoutMode::Win12Split => {
-            if cfg.dock_edge == DockEdge::Bottom { m.spec.rect.bottom - 3 } else { m.spec.rect.top }
-        }
+    let y = if cfg.effective_dock_edge() == DockEdge::Bottom {
+        m.spec.rect.bottom - 3
+    } else {
+        m.spec.rect.top
     };
     SetWindowPos(
         m.hwnd_sensor,
@@ -4436,7 +4438,7 @@ unsafe fn position_sensor(m: &MonWindows, cfg: &Config) {
 }
 
 unsafe fn position_status_sensor(m: &MonWindows, cfg: &Config) {
-    let y = if cfg.dock_edge == DockEdge::Bottom {
+    let y = if cfg.effective_dock_edge() == DockEdge::Bottom {
         m.spec.rect.top
     } else {
         m.spec.rect.bottom - 4
@@ -4453,10 +4455,11 @@ unsafe fn position_status_sensor(m: &MonWindows, cfg: &Config) {
 }
 
 unsafe fn run_taskbar_context_menu_safe(owner: HWND, mon_idx: usize, anchor_rect: RECT, screen_x: i32, screen_y: i32) {
-    let (host, dock_sz, dock_ah, status_ah, gaming_on, show_prev, show_sec) = with_app(|st| {
+    let (host, layout_cur, dock_sz, dock_ah, status_ah, gaming_on, show_prev, show_sec) = with_app(|st| {
         st.menu_open = true;
         (
             st.host_hwnd(),
+            st.cfg.layout,
             st.cfg.dock_size,
             st.cfg.autohide,
             st.cfg.status_autohide,
@@ -4465,17 +4468,17 @@ unsafe fn run_taskbar_context_menu_safe(owner: HWND, mon_idx: usize, anchor_rect
             st.cfg.show_seconds,
         )
     })
-    .unwrap_or((null_mut(), DockSize::Compact, false, true, true, true, false));
+    .unwrap_or((null_mut(), LayoutMode::Win12Split, DockSize::Compact, false, true, true, true, false));
     if !host.is_null() {
         KillTimer(host, TIMER_AUTOHIDE_HOLD);
         KillTimer(host, TIMER_STATUS_HIDE);
     }
 
-    let cmd = show_taskbar_context_menu(owner, screen_x, screen_y, dock_sz, dock_ah, status_ah, gaming_on, show_prev, show_sec);
+    let cmd = show_taskbar_context_menu(owner, screen_x, screen_y, layout_cur, dock_sz, dock_ah, status_ah, gaming_on, show_prev, show_sec);
 
     let (rehide_host, rehide_status) = with_app(|st| {
         st.menu_open = false;
-        let rs = st.cfg.layout == LayoutMode::Win12Split
+        let rs = st.cfg.layout.is_split()
             && st.cfg.status_autohide
             && !st.popup_open
             && !st.tray_fly_open
@@ -4490,6 +4493,15 @@ unsafe fn run_taskbar_context_menu_safe(owner: HWND, mon_idx: usize, anchor_rect
         TaskbarMenuCmd::ShowDesktop => send_chord(&[0x5B, b'D' as u16]),
         TaskbarMenuCmd::TaskManager => launch_task_manager(),
         TaskbarMenuCmd::RunDialog => send_chord(&[0x5B, b'R' as u16]),
+        TaskbarMenuCmd::SetLayout(mode) => {
+            with_app(|st| {
+                st.cfg.set_layout(mode);
+                let _ = save_config(&st.cfg);
+            });
+            close_preview_safe();
+            rebuild_monitors_safe();
+            return;
+        }
         TaskbarMenuCmd::SetDockSize(sz) => {
             with_app(|st| {
                 st.cfg.dock_size = sz;
@@ -4812,7 +4824,7 @@ unsafe fn reveal_taskbar_for_start_safe(target_hmon: Option<isize>) {
             return;
         }
         host_to_quiet = st.hwnd_host;
-        let split = st.cfg.layout == LayoutMode::Win12Split;
+        let split = st.cfg.layout.is_split();
         for (idx, m) in st.monitors.iter_mut().enumerate() {
             let match_mon = target_hmon.is_none_or(|h| m.spec.hmon == h || m.spec.primary);
             if !match_mon {
@@ -4946,7 +4958,7 @@ unsafe fn sync_fullscreen_state_safe() {
                 && !st.search_open
                 && !st.preview_open
                 && st.monitors.iter().all(|m| !m.mouse_inside);
-            let sched_status = st.cfg.layout == LayoutMode::Win12Split
+            let sched_status = st.cfg.layout.is_split()
                 && st.cfg.status_autohide
                 && st.coucou_live.mode == 0
                 && !st.popup_open
@@ -5055,7 +5067,7 @@ unsafe fn sync_fullscreen_state_safe() {
     let mut hide_coucou = false;
 
     with_app(|st| {
-        let split = st.cfg.layout == LayoutMode::Win12Split;
+        let split = st.cfg.layout.is_split();
         let docked_coucou = st.coucou_container_active();
         for (idx, fs) in changes {
             let Some(m) = st.monitors.get_mut(idx) else { continue };
@@ -5236,7 +5248,7 @@ unsafe extern "system" fn win_event_hook(
                     let mut own_pid = 0u32;
                     GetWindowThreadProcessId(w, &mut own_pid);
                     if own_pid != std::process::id() {
-                        if st.cfg.layout == LayoutMode::Win12Split && st.cfg.status_autohide && st.coucou_live.mode == 0 {
+                        if st.cfg.layout.is_split() && st.cfg.status_autohide && st.coucou_live.mode == 0 {
                             let mut need_hide = false;
                             let coucou_live = st.coucou_live;
                             for m in &mut st.monitors {
@@ -5656,13 +5668,13 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     if !st.monitors[idx].hwnd_tc.is_null() {
                         to_present.push((idx, SurfaceKind::TopCenter));
                     }
-                    if st.cfg.layout != LayoutMode::Win12Split && !st.monitors[idx].hwnd_tr.is_null() {
+                    if !st.cfg.layout.is_split() && !st.monitors[idx].hwnd_tr.is_null() {
                         to_present.push((idx, SurfaceKind::TopRight));
                     }
                 }
                 if st.coucou_hub_open {
                     let mi = st.coucou_hub_mon;
-                    let kind = if st.cfg.layout == LayoutMode::Win12Split {
+                    let kind = if st.cfg.layout.is_split() {
                         SurfaceKind::TopCenter
                     } else {
                         SurfaceKind::TopRight
@@ -5768,7 +5780,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         } else if st.cfg.show_coucou
                             && let Some(pi) = st.monitors.iter().position(|m| m.spec.primary)
                         {
-                            let kind = if st.cfg.layout == LayoutMode::Win12Split {
+                            let kind = if st.cfg.layout.is_split() {
                                 SurfaceKind::TopCenter
                             } else {
                                 SurfaceKind::TopRight
@@ -5817,7 +5829,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             }
                             let mut hs = Vec::new();
                             let mut hd = Vec::new();
-                            if st.cfg.layout == LayoutMode::Win12Split && st.cfg.status_autohide && st.coucou_live.mode == 0 {
+                            if st.cfg.layout.is_split() && st.cfg.status_autohide && st.coucou_live.mode == 0 {
                                 let coucou_live = st.coucou_live;
                                 for (i, m) in st.monitors.iter_mut().enumerate() {
                                     if m.status_spring.target > 0.5 && !cursor_on_status_strip(pt, m, &st.cfg, coucou_live) {
@@ -5900,7 +5912,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 TIMER_STATUS_HIDE => {
                     KillTimer(hwnd, TIMER_STATUS_HIDE);
                     let hide_idxs = with_app(|st| {
-                        if st.cfg.layout == LayoutMode::Win12Split
+                        if st.cfg.layout.is_split()
                             && st.cfg.status_autohide
                             && st.coucou_live.mode == 0
                             && !st.popup_open
@@ -6227,7 +6239,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let Some((idx, kind)) = find_owner(st, hwnd) else {
                     return (null_mut(), false, null_mut(), false, HoverAct::None);
                 };
-                if kind == SurfaceKind::Dock || st.cfg.layout != LayoutMode::Win12Split {
+                if kind == SurfaceKind::Dock || !st.cfg.layout.is_split() {
                     st.monitors[idx].mouse_inside = true;
                 } else {
                     st.monitors[idx].status_mouse_inside = true;
@@ -6351,7 +6363,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let Some((idx, kind)) = find_owner(st, hwnd) else {
                     return (false, null_mut(), null_mut(), null_mut());
                 };
-                if kind == SurfaceKind::Dock || st.cfg.layout != LayoutMode::Win12Split {
+                if kind == SurfaceKind::Dock || !st.cfg.layout.is_split() {
                     st.monitors[idx].mouse_inside = false;
                 } else {
                     st.monitors[idx].status_mouse_inside = false;
@@ -6376,7 +6388,7 @@ unsafe extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     null_mut()
                 };
                 let sh = if kind != SurfaceKind::Dock
-                    && st.cfg.layout == LayoutMode::Win12Split
+                    && st.cfg.layout.is_split()
                     && st.cfg.status_autohide
                     && !st.popup_open
                     && !st.menu_open
@@ -7017,16 +7029,13 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         PopClick::RebuildKeepOpen
                     }
                     PopupAction::Layout => {
-                        st.cfg.layout = match st.cfg.layout {
-                            LayoutMode::Win12Split => LayoutMode::UnifiedTop,
-                            LayoutMode::UnifiedTop => LayoutMode::UnifiedBottom,
-                            LayoutMode::UnifiedBottom => LayoutMode::Win12Split,
-                        };
+                        let next = st.cfg.layout.next();
+                        st.cfg.set_layout(next);
                         let _ = save_config(&st.cfg);
                         PopClick::RebuildKeepOpen
                     }
                     PopupAction::DockEdge => {
-                        st.cfg.dock_edge = if st.cfg.dock_edge == DockEdge::Bottom { DockEdge::Top } else { DockEdge::Bottom };
+                        st.cfg.toggle_dock_edge();
                         let _ = save_config(&st.cfg);
                         PopClick::RebuildKeepOpen
                     }
@@ -7358,7 +7367,7 @@ unsafe extern "system" fn sensor_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     return SensorHit::Dock(idx, m.spec.hmon, m.fullscreen, gaming_on, host);
                 }
                 if let Some(idx) = st.monitors.iter().position(|m| m.hwnd_status_sensor == hwnd)
-                    && st.cfg.layout == LayoutMode::Win12Split
+                    && st.cfg.layout.is_split()
                     && st.cfg.status_autohide
                 {
                     let m = &st.monitors[idx];

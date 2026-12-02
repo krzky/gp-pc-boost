@@ -1,12 +1,13 @@
 # Taskbar Features & Settings
 
-## 1. Apple Dark Liquid Glass Engine & Three Layouts
-- **Apple Dark Liquid Glass (Default `glass=liquid_dark`):** Native Rust 80%-transparent dark smoked obsidian glass (`src/taskbar/liquid_glass.rs`) with curved top meniscus reflection, subtle diagonal liquid sheen, and Apple's dual-arc Fresnel specular rim — rendered with **0% flat Windows 11 DWM box, border, or shadow**, **0% idle CPU**, **100% full-opacity icons & labels**, and **full Windows Snipping Tool / PrintScreen screenshot support** across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Spotlight Search Bar & Results, System Tray Overflow, Settings Popup, and Tooltips.
+## 1. Apple Dark Liquid Glass Engine & Four Layouts
+- **Apple Dark Liquid Glass (Default `glass=liquid_dark`):** Native Rust 80%-transparent dark smoked obsidian glass (`src/taskbar/liquid_glass.rs`) with curved top meniscus reflection, subtle diagonal liquid sheen, and Apple's dual-arc Fresnel specular rim — rendered with **0% flat Windows 11 DWM box, border, or shadow**, **0% idle CPU**, **100% full-opacity icons & labels**, and **full Windows Snipping Tool / PrintScreen screenshot support** across every taskbar island, **App Preview**, **Coucou Hub**, Virtual Desktops flyout, Spotlight Search Bar & Results, System Tray Overflow, Settings Popup, and Tooltips.
   - Switch live to **System**, **Frosted Glass**, or **Solid** anytime under **Glass Style** in Taskbar Settings — or launch with `--liquid`, `--frosted`, or `--solid`.
-- Switch layouts live from the **Settings** gear icon (or right-click → **All Taskbar Settings...**):
-  - **`Win12 Split`** — Floating App Dock on one edge (`Top` or `Bottom`) + floating Status / Search / Calendar / Telemetry / Tray modules on the opposite edge.
-  - **`Unified Top`** — Single-edge 3-island bar pinned to the top of each monitor.
-  - **`Unified Bottom`** — Classic single-edge 3-island bar at the bottom of each monitor.
+- Switch layouts live from the right-click **Layout** submenu, the **Settings** gear icon, or CLI (`--split`, `--split-reversed`, `--top`, `--bottom`):
+  - **`Win12 Split`** (`--split`) — Floating App Dock on the **Top** edge + floating Status / Search / Calendar / Telemetry / Tray modules on the **Bottom** edge.
+  - **`Win12 Split Reversed`** (`--split-reversed` / `Split 12 Rev`) — Floating App Dock on the **Bottom** edge + floating Status / Search / Calendar / Telemetry / Tray modules on the **Top** edge.
+  - **`Unified Top`** (`--top`) — Single-edge 3-island bar pinned to the top of each monitor.
+  - **`Unified Bottom`** (`--bottom`) — Classic single-edge 3-island bar at the bottom of each monitor.
 
 ## 2. Hardware-VSync Spring Engine
 - Driven by `DwmFlush()` at native monitor refresh rates (`60–240 Hz`) with sub-microsecond delta timing and **0% idle CPU** when animations settle.
@@ -50,7 +51,7 @@
 ## 6. Configuration (`%APPDATA%\gp-pc-boost\taskbar.ini`)
 | Key | Values | Default |
 |---|---|---|
-| `layout` | `win12_split`, `unified_top`, `unified_bottom` | `win12_split` |
+| `layout` | `win12_split`, `win12_split_reversed`, `unified_top`, `unified_bottom` | `win12_split` |
 | `dock_edge` | `top`, `bottom` | `top` |
 | `dock_size` | `compact` (34px), `small` (40px), `standard` (48px), `large` (56px) | `compact` |
 | `align` | `system`, `center`, `left` | `system` |

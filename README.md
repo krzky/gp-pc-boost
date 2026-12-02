@@ -10,8 +10,8 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 
 ## Features (`gp-taskbar`)
 
-- **Apple Dark Liquid Glass Engine (Default)**: Native Rust 80%-transparent dark glass (`WS_EX_LAYERED` per-pixel alpha with smoked obsidian tint, curved top meniscus highlight, subtle diagonal sheen, and Apple dual-arc Fresnel specular rim) across every taskbar island, **Coucou Hub**, Virtual Desktops flyout, Search Bar/Results, Tray Overflow, Settings Popup, and Tooltips — with **0% flat Windows 11 DWM box artifacts**, **0% idle CPU**, **100% crisp opaque icons & labels**, and **full Snipping Tool / PrintScreen screenshot support** (no capture exclusion). Switchable live to **System**, **Frosted Glass**, or **Solid** anytime.
-- **Three Fluent 2 Layouts**: `Win12 Split` (floating app dock + floating status/clock/tray modules), `Unified Top`, and `Unified Bottom`.
+- **Apple Dark Liquid Glass Engine (Default)**: Native Rust 80%-transparent dark glass (`WS_EX_LAYERED` per-pixel alpha with smoked obsidian tint, curved top meniscus highlight, subtle diagonal sheen, and Apple dual-arc Fresnel specular rim) across every taskbar island, **App Preview**, **Coucou Hub**, Virtual Desktops flyout, Search Bar/Results, Tray Overflow, Settings Popup, and Tooltips — with **0% flat Windows 11 DWM box artifacts**, **0% idle CPU**, **100% crisp opaque icons & labels**, and **full Snipping Tool / PrintScreen screenshot support** (no capture exclusion). Switchable live to **System**, **Frosted Glass**, or **Solid** anytime.
+- **Four Fluent 2 Layouts**: `Win12 Split` (App Dock Top · Info/Status Bottom), `Win12 Split Reversed` (`--split-reversed` — App Dock Bottom · Info/Status Top), `Unified Top`, and `Unified Bottom`.
 - **Hardware-VSync Spring Animations**: 60–240 Hz `DwmFlush()`-paced critically-damped springs for bar reveals, auto-hide glides, flyouts, and search morphing (0% idle CPU).
 - **Native Windows Fullscreen Gaming Mode**: Automatically suppresses all taskbar bars, popups, tooltips, and edge sensors per-monitor during exclusive or borderless fullscreen games (while ignoring normal maximized desktop windows). Pressing the **Windows key** immediately reveals the taskbar over anything.
 - **Built-in Native Search**: Instant app/settings/calculator/web search bar with smooth pill morph and zero focus-steal issues.
@@ -37,7 +37,7 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 
 Settings are stored in `%APPDATA%\gp-pc-boost\taskbar.ini` and can be toggled live from the taskbar's **Settings** gear button or right-click menu:
 - Taskbar Size (`Compact`, `Small`, `Standard`, `Large`)
-- Layout (`Win12 Split`, `Unified Top`, `Unified Bottom`) & Dock Edge (`Top`, `Bottom`)
+- Layout (`Win12 Split`, `Split 12 Rev` [Dock Bottom · Info Top], `Unified Top`, `Unified Bottom`) & Dock Edge (`Top`, `Bottom`) — also available directly from the right-click **Layout** submenu or CLI (`--split`, `--split-reversed`, `--top`, `--bottom`)
 - Theme (`System`, `Dark`, `Light`) & Glass Style (`Liquid Glass` [Apple Dark Refractive], `System`, `Frosted Glass`, `Solid`)
 - Auto-Hide Dock, Status Strip (`Hover Edge` / `Always On`), and **Gaming Mode** (`Fullscreen` / `Off`)
 - Tray icon density, hover previews, clock seconds, Search, Task View, CPU/RAM telemetry, Show Desktop strip
