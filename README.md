@@ -8,6 +8,16 @@ Native **Windows 12 Fluent 2 multi-monitor taskbar (`gp-taskbar`)** and Windows 
 
 > Full documentation, step-by-step Coucou installation & AI import guide, and every feature walkthrough live in the **[GitHub Wiki](https://github.com/krzky/gp-pc-boost/wiki)** and [`docs/COUCOU_INTEGRATION.md`](docs/COUCOU_INTEGRATION.md).
 
+<p align="center">
+  <img src="assets/preview-hero-liquid-glass.jpg" alt="gp-taskbar — Apple Dark Liquid Glass Win12 Split with App Preview" width="100%" />
+</p>
+
+## Visual Overview
+
+| Four Fluent 2 Layouts (`Win12 Split`, `Reversed`, `Unified Top / Bottom`) | GP PC Boost Desktop UI (`gp-pc-boost-ui.exe`) |
+| :---: | :---: |
+| <img src="assets/preview-layouts.jpg" alt="Four Fluent 2 Taskbar Layouts" width="100%" /> | <img src="assets/preview-desktop-ui.jpg" alt="GP PC Boost Native Dark Fluent Desktop UI" width="100%" /> |
+
 ## Features (`gp-taskbar`)
 
 - **Apple Dark Liquid Glass Engine (Default)**: Native Rust 80%-transparent dark glass (`WS_EX_LAYERED` per-pixel alpha with smoked obsidian tint, curved top meniscus highlight, subtle diagonal sheen, and Apple dual-arc Fresnel specular rim) across every taskbar island, **App Preview**, **Coucou Hub**, Virtual Desktops flyout, Search Bar/Results, Tray Overflow, Settings Popup, and Tooltips — with **0% flat Windows 11 DWM box artifacts**, **0% idle CPU**, **100% crisp opaque icons & labels**, and **full Snipping Tool / PrintScreen screenshot support** (no capture exclusion). Switchable live to **System**, **Frosted Glass**, or **Solid** anytime.

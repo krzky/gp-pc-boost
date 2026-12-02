@@ -9,6 +9,8 @@
   - **`Unified Top`** (`--top`) — Single-edge 3-island bar pinned to the top of each monitor.
   - **`Unified Bottom`** (`--bottom`) — Classic single-edge 3-island bar at the bottom of each monitor.
 
+![Four Fluent 2 Taskbar Layouts](https://raw.githubusercontent.com/krzky/gp-pc-boost/main/assets/preview-layouts.jpg)
+
 ## 2. Hardware-VSync Spring Engine
 - Driven by `DwmFlush()` at native monitor refresh rates (`60–240 Hz`) with sub-microsecond delta timing and **0% idle CPU** when animations settle.
 - Critically-damped smooth hide glide (~600ms) matching native Windows 11 taskbar tuck-away motion.
