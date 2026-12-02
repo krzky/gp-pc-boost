@@ -84,9 +84,9 @@ use windows_sys::Win32::{
             DwmUpdateThumbnailProperties,
         },
         Gdi::{
-            BeginPaint, BitBlt, ClientToScreen, EndPaint, GetMonitorInfoW, InvalidateRect,
-            MONITOR_DEFAULTTOPRIMARY, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-            MonitorFromWindow, PAINTSTRUCT, SRCCOPY,
+            BeginPaint, ClientToScreen, EndPaint, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY,
+            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+            PAINTSTRUCT,
         },
         GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput},
     },
@@ -625,10 +625,11 @@ pub fn run() {
             hi,
             null(),
         );
-        // Non-layered WS_POPUP so DwmRegisterThumbnail composites live 60fps window previews cleanly.
+        // Frameless per-pixel ARGB layered WS_POPUP so the preview matches Apple Dark Liquid Glass
+        // and all Fluent 2 themes with 0% Win11 box while DwmRegisterThumbnail composites live 60fps previews on top.
         // Hover shows with SWP_NOACTIVATE (+ WM_MOUSEACTIVATE => MA_NOACTIVATE); click-pinned activates so Esc & click-outside dismiss cleanly.
         let h_preview = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             wide("gp_taskbar_preview").as_ptr(),
             wide("GP Preview").as_ptr(),
             WS_POPUP,
@@ -659,7 +660,7 @@ pub fn run() {
         // Frameless per-pixel ARGB layered surfaces (strips DWM NC-shadow, rounded clip,
         // 1px hardware border, blur-behind, and DWM show/hide transitions) so morphs,
         // dynamic result-panel resizes, and close fades NEVER leave ghost frame residues!
-        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup, h_vdesktop, h_drag_ghost] {
+        for hw in [h_tray_fly, h_coucou_hub, h_search_bar, h_search_panel, h_popup, h_vdesktop, h_preview, h_drag_ghost] {
             if !hw.is_null() {
                 apply_frameless_layered(hw, pal.is_light);
                 set_capture_excluded(hw, pal.liquid_glass);
@@ -673,9 +674,6 @@ pub fn run() {
                 apply_backdrop(h_tip, pal.is_light, pop_mat, pal.border_ref);
                 set_capture_excluded(h_tip, false);
             }
-        }
-        if !h_preview.is_null() {
-            apply_backdrop(h_preview, pal.is_light, BackdropKind::Solid, pal.border_ref);
         }
 
         if !smoke_test {
@@ -2128,7 +2126,6 @@ unsafe fn reapply_backdrops_safe() {
     struct Target {
         hwnd: HWND,
         mat: BackdropKind,
-        is_preview: bool,
     }
     let Some((
         host,
@@ -2140,6 +2137,7 @@ unsafe fn reapply_backdrops_safe() {
         fly_open,
         hub_open,
         vd_open,
+        preview_open,
         search_open,
         frameless,
         targets,
@@ -2155,20 +2153,18 @@ unsafe fn reapply_backdrops_safe() {
             st.hwnd_search_panel,
             st.hwnd_popup,
             st.hwnd_vdesktop,
+            st.hwnd_preview,
             st.hwnd_drag_ghost,
         ];
-        let mut t = vec![
-            Target { hwnd: st.hwnd_tip, mat: pop_mat, is_preview: false },
-            Target { hwnd: st.hwnd_preview, mat: BackdropKind::Solid, is_preview: true },
-        ];
+        let mut t = vec![Target { hwnd: st.hwnd_tip, mat: pop_mat }];
         for m in &st.monitors {
             for hw in [m.hwnd_tl, m.hwnd_tc, m.hwnd_tr] {
                 if !hw.is_null() {
-                    t.push(Target { hwnd: hw, mat: mica, is_preview: false });
+                    t.push(Target { hwnd: hw, mat: mica });
                 }
             }
             if !m.hwnd_dock.is_null() {
-                t.push(Target { hwnd: m.hwnd_dock, mat: acryl, is_preview: false });
+                t.push(Target { hwnd: m.hwnd_dock, mat: acryl });
             }
         }
         (
@@ -2181,6 +2177,7 @@ unsafe fn reapply_backdrops_safe() {
             st.tray_fly_open,
             st.coucou_hub_open,
             st.vdesktop_open,
+            st.preview_open,
             st.search_open,
             frameless,
             t,
@@ -2197,9 +2194,7 @@ unsafe fn reapply_backdrops_safe() {
     }
     for t in targets {
         if !t.hwnd.is_null() {
-            if t.is_preview {
-                apply_backdrop(t.hwnd, is_light, BackdropKind::Solid, border_ref);
-            } else if liquid_glass {
+            if liquid_glass {
                 apply_frameless_layered(t.hwnd, false);
                 set_capture_excluded(t.hwnd, true);
             } else {
@@ -2223,6 +2218,9 @@ unsafe fn reapply_backdrops_safe() {
     }
     if vd_open {
         present_vdesktop_safe();
+    }
+    if preview_open {
+        present_preview_safe();
     }
     if search_open {
         present_search_bar_safe();
@@ -3636,6 +3634,37 @@ unsafe fn show_tooltip_safe(mon_idx: usize, kind: SurfaceKind, zone: HitZone) {
     }
 }
 
+unsafe fn present_preview_safe() {
+    with_app(|st| {
+        if st.hwnd_preview.is_null() {
+            return;
+        }
+        let Some(ref lay) = st.preview_layout else { return };
+        let r = lay.win_rect;
+        let w = (r.right - r.left).max(1);
+        let h = (r.bottom - r.top).max(1);
+        let scale = st
+            .monitors
+            .get(st.preview_mon)
+            .or_else(|| st.monitors.first())
+            .map_or(1.0, |m| m.spec.scale);
+        let icon_bmp = st.icons.get_cached(&st.preview_icon_key);
+        if st.surf_preview.ensure_dims(w, h) {
+            st.surf_preview.set_liquid_origin(r.left, r.top, st.pal.liquid_glass);
+            paint_preview(
+                &mut st.surf_preview,
+                &st.ui_text_ren,
+                lay,
+                &st.pal,
+                icon_bmp.as_deref(),
+                st.preview_hover,
+                scale,
+            );
+            let _ = present_layered(st.hwnd_preview, r.left, r.top, &st.surf_preview);
+        }
+    });
+}
+
 unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
     hide_tooltip_safe();
     let fg = GetForegroundWindow();
@@ -3695,25 +3724,17 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
     if hw.is_null() {
         return;
     }
-    let wr = layout.win_rect;
+    // Paint & position the per-pixel alpha layered glass surface BEFORE showing so there is zero black flash.
+    present_preview_safe();
     let swp_flags = if pinned {
-        SWP_SHOWWINDOW
+        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
     } else {
-        SWP_NOACTIVATE | SWP_SHOWWINDOW
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW
     };
-    SetWindowPos(
-        hw,
-        HWND_TOPMOST,
-        wr.left,
-        wr.top,
-        (wr.right - wr.left).max(1),
-        (wr.bottom - wr.top).max(1),
-        swp_flags,
-    );
+    SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, swp_flags);
     if pinned {
         bring_to_front(hw);
     }
-    InvalidateRect(hw, null(), 0);
 
     let mut new_thumbs = Vec::new();
     let mut thumb_flags = vec![false; layout.cards.len()];
@@ -3761,7 +3782,7 @@ unsafe fn show_preview_safe(mon_idx: usize, app_idx: usize, pinned: bool) {
             }
         }
     });
-    InvalidateRect(hw, null(), 0);
+    present_preview_safe();
 }
 
 unsafe fn close_preview_safe() {
@@ -7194,31 +7215,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
-            let wdc = BeginPaint(hwnd, &mut ps);
-            let mut cr: RECT = zeroed();
-            GetClientRect(hwnd, &mut cr);
-            let (w, h) = (cr.right.max(1), cr.bottom.max(1));
-            with_app(|st| {
-                let Some(ref lay) = st.preview_layout else { return };
-                let scale = st
-                    .monitors
-                    .get(st.preview_mon)
-                    .or_else(|| st.monitors.first())
-                    .map_or(1.0, |m| m.spec.scale);
-                let icon_bmp = st.icons.get_cached(&st.preview_icon_key);
-                if st.surf_preview.ensure_size(wdc, w, h) {
-                    paint_preview(
-                        &mut st.surf_preview,
-                        &st.ui_text_ren,
-                        lay,
-                        &st.pal,
-                        icon_bmp.as_deref(),
-                        st.preview_hover,
-                        scale,
-                    );
-                    BitBlt(wdc, 0, 0, w, h, st.surf_preview.dc, 0, 0, SRCCOPY);
-                }
-            });
+            BeginPaint(hwnd, &mut ps);
             EndPaint(hwnd, &ps);
             0
         }
@@ -7258,7 +7255,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 TrackMouseEvent(&mut tme);
             }
             if inv {
-                InvalidateRect(hwnd, null(), 0);
+                present_preview_safe();
             }
             0
         }
@@ -7269,7 +7266,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 if st.preview_pinned { null_mut() } else { st.host_hwnd() }
             })
             .unwrap_or(null_mut());
-            InvalidateRect(hwnd, null(), 0);
+            present_preview_safe();
             if !host.is_null() {
                 SetTimer(host, TIMER_PREVIEW_HIDE, 380, None);
             }

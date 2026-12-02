@@ -2056,45 +2056,40 @@ pub unsafe fn paint_preview(
     hover: PreviewHit,
     scale: f32,
 ) {
-    // Opaque surface so DwmRegisterThumbnail composites cleanly at 60fps on top
-    // (matches Apple Dark Liquid Glass obsidian tones when `p.liquid_glass` is active)
-    let bg = if p.liquid_glass {
-        0xFF0E_121B
+    // Frameless per-pixel ARGB glass sheet matching EVERY other taskbar island & flyout:
+    //  - Apple Dark Liquid Glass (`p.liquid_glass`): 80%-transparent smoked obsidian glass + curved meniscus + Fresnel rim
+    //  - Fluent 2 Light / Dark (`Frosted`, `System`, `Solid`): exact `p.acrylic_tint` + `p.border_argb` + `p.top_sheen`
+    surf.clear_island(10.0 * scale, p.acrylic_tint, p.border_argb, p.top_sheen);
+
+    let (card_bg, card_active, card_hot, card_border, well_bg) = if p.liquid_glass {
+        // Translucent frosted glass inner cards so the 80%-transparent Liquid Glass shines through cleanly
+        (0x16FF_FFFF, 0x24FF_FFFF, 0x2EFF_FFFF, 0x32FF_FFFF, 0x3E07_0A12)
     } else if p.is_light {
-        0xFFF3_F5FA
+        if p.transparent {
+            (0xB8FF_FFFF, 0xD8E8_F2FD, 0xE6FF_FFFF, p.border_argb, 0x96E2_E8F2)
+        } else {
+            (0xFFFF_FFFF, 0xFFEE_F3FC, 0xFFFA_FBFE, p.border_argb, 0xFFE6_EAF2)
+        }
+    } else if p.transparent {
+        (0x16FF_FFFF, 0x24FF_FFFF, 0x2CFF_FFFF, p.border_argb, 0x620B_0E15)
     } else {
-        0xFF19_1C25
+        (0xFF21_2531, 0xFF25_2B3B, 0xFF2A_3040, p.border_argb, 0xFF0E_1017)
     };
-    let card_bg = if p.liquid_glass {
-        0xFF19_202E
-    } else if p.is_light {
-        0xFFFF_FFFF
-    } else {
-        0xFF21_2531
-    };
-    let well_bg = if p.liquid_glass {
-        0xFF09_0C12
-    } else if p.is_light {
-        0xFFE6_EAF2
-    } else {
-        0xFF0E_1017
-    };
-    surf.clear_glass(bg, p.top_sheen);
     let s = |v: i32| sc(v, scale);
 
     for (i, c) in lay.cards.iter().enumerate() {
         let r = c.card_rect;
         let is_card_hot = matches!(hover, PreviewHit::Card(hi) | PreviewHit::Close(hi) if hi == i);
         let fill = if is_card_hot {
-            if p.is_light { 0xFFFA_FBFE } else { 0xFF2A_3040 }
+            card_hot
         } else if c.active {
-            if p.is_light { 0xFFEE_F3FC } else { 0xFF25_2B3B }
+            card_active
         } else {
             card_bg
         };
-        let rad = if lay.list_mode { 6.0 * scale } else { 7.0 * scale };
+        let rad = if lay.list_mode { 6.0 * scale } else { 8.0 * scale };
         surf.fill_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, rad, fill);
-        let border = if is_card_hot || c.active { p.accent } else { p.border_argb };
+        let border = if is_card_hot || c.active { p.accent } else { card_border };
         surf.stroke_round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, rad, 1.0, border);
 
         if lay.list_mode {
