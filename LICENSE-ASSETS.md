@@ -1,26 +1,26 @@
 # gp-pc-boost — Name, Branding & Release Distribution Policy
 
-Copyright (c) 2026 krzky. All rights reserved, except as stated below.
+Copyright (c) 2026 krzky. All rights reserved.
 
-The [MIT License](LICENSE) covers the **source code** of `gp-pc-boost` and `gp-taskbar`. It does **not** grant trademark, branding, or binary-redistribution rights over the following, which remain the property of **krzky**:
+Both the **source code** ([LICENSE](LICENSE)) and all **branding, visual assets, and pre-built releases** of `gp-pc-boost` and `gp-taskbar` are **All Rights Reserved** by **krzky**:
 
 - The project and binary names **`gp-pc-boost`**, **`gp-taskbar`**, and **`GP PC Boost`**;
-- The official pre-built binaries and installer packages published at [`github.com/krzky/gp-pc-boost/releases`](https://github.com/krzky/gp-pc-boost/releases);
+- The official pre-built binaries, icons, and installer packages published at [`github.com/krzky/gp-pc-boost/releases`](https://github.com/krzky/gp-pc-boost/releases);
 - Project branding, visual assets, screenshots, and demo media.
 
 ## What you can do
 
-- Download, install, and use the official releases from [`github.com/krzky/gp-pc-boost`](https://github.com/krzky/gp-pc-boost) for yourself.
-- Clone, build, and modify the source code locally for personal use.
-- Fork the repository on GitHub to contribute pull requests back to `krzky/gp-pc-boost`.
+- Download, install, and use the official releases from [`github.com/krzky/gp-pc-boost`](https://github.com/krzky/gp-pc-boost) for **personal, non-commercial use**.
+- View, clone, and build the source code locally for **personal, non-commercial use**.
+- Open **GitHub Issues** and submit **Pull Requests** back to `krzky/gp-pc-boost` (using a GitHub fork solely to prepare and submit a PR).
 - Review, showcase, or link directly to `github.com/krzky/gp-pc-boost` in articles, videos, or posts.
-- Fork the MIT-licensed source code to create your own project, **provided you rename it and use your own branding** (while preserving all copyright notices in [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
 
 ## What you cannot do without written permission
 
-- **Repost or redistribute** this repository's official binaries, release zips, or installer packages under another user's repository, website, mirror, store, or package feed.
-- **Publish or distribute** a fork, clone, or derivative work under the names **`gp-pc-boost`**, **`gp-taskbar`**, or **`GP PC Boost`**, or present it in a way that implies it is the official project or endorsed by `krzky`.
-- **Remove or alter** any upstream copyright or license notices listed in [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- **Commercialize, sell, sublicense, or monetize** the software, source code, binaries, or any derivative work.
+- **Publish, repost, mirror, or redistribute** forks, derivative works, official binaries, release zips, or installer packages on another repository, website, store, or package feed.
+- **Use** the names **`gp-pc-boost`**, **`gp-taskbar`**, or **`GP PC Boost`**, or project icons/branding in a way that implies official status or endorsement by `krzky`.
+- **Remove or alter** any copyright or upstream license notices listed in [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Upstream Notice
 

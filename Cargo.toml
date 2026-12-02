@@ -2,7 +2,7 @@
 name = "gp-pc-boost"
 version = "0.1.4"
 edition = "2024"
-license = "MIT"
+license-file = "LICENSE"
 
 [lib]
 name = "gp_pc_boost"

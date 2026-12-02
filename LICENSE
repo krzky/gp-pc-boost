@@ -1,25 +1,64 @@
-MIT License
+ALL RIGHTS RESERVED — SOURCE-AVAILABLE LICENSE
 
-Copyright (c) 2026 krzky
-Copyright (c) 2026 Lemxy (WinRust)
-Copyright (c) 2026 Erkam Yaman (erkamyaman)
-Copyright (c) 2026 Louis Raillé (Coucou)
-Copyright (c) Microsoft Corporation (windows-rs)
+Copyright (c) 2026 krzky. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This repository ("Software") is made publicly viewable on GitHub so users can
+inspect the source code, report bugs, and contribute improvements through
+GitHub Issues and Pull Requests. It is NOT licensed under an OSI-approved open
+source license.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. PERMITTED USES
+   You are granted a limited, non-exclusive, revocable, non-transferable right to:
+   (a) View, read, clone, and compile the Software locally for personal,
+       non-commercial use only.
+   (b) Download, install, and run official pre-built releases from
+       https://github.com/krzky/gp-pc-boost for personal, non-commercial use only.
+   (c) Submit bug reports, feature requests, and Pull Requests to
+       https://github.com/krzky/gp-pc-boost (including creating a GitHub fork
+       solely for the purpose of preparing and submitting a Pull Request back
+       to krzky/gp-pc-boost, as permitted by the GitHub Terms of Service).
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. PROHIBITED USES (WITHOUT PRIOR WRITTEN PERMISSION FROM THE COPYRIGHT HOLDER)
+   You may NOT:
+   (a) Use the Software, its source code, or its binaries for any commercial
+       purpose, including selling, reselling, sublicensing, offering as a paid
+       service, bundling with commercial products, or monetizing in any way.
+   (b) Publish, redistribute, mirror, host, or distribute copies, forks, clones,
+       or derivative works of the Software (source or binary) on any repository,
+       website, app store, package feed, or other distribution channel — except
+       a GitHub fork maintained solely to submit Pull Requests to
+       https://github.com/krzky/gp-pc-boost.
+   (c) Use the names "gp-pc-boost", "gp-taskbar", or "GP PC Boost", or any
+       project logos, icons, screenshots, or branding without prior written
+       permission (see LICENSE-ASSETS.md).
+   (d) Remove, obscure, or alter any copyright notices or third-party license
+       attributions in this file or THIRD_PARTY_LICENSES.md.
+
+3. CONTRIBUTIONS (ISSUES & PULL REQUESTS)
+   Contributions via GitHub Issues and Pull Requests at
+   https://github.com/krzky/gp-pc-boost are welcome. By submitting a Pull
+   Request or code contribution, you represent that you have the right to do so
+   and grant krzky a perpetual, worldwide, royalty-free, irrevocable license to
+   use, modify, merge, publish, and distribute your contribution as part of
+   this Software under this license.
+
+4. THIRD-PARTY COMPONENTS
+   This Software links to or builds upon third-party open-source projects
+   (including WinRust, rust-anything, Goose, windows-rs/windows-sys, and
+   optional Coucou integration documentation). Those upstream components remain
+   governed by their own respective licenses (MIT / Apache-2.0) and copyright
+   holders as preserved in THIRD_PARTY_LICENSES.md. Nothing in this license
+   restricts rights granted to you directly by those upstream licenses for
+   their respective original works.
+
+5. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING
+   FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+
+For licensing inquiries or permission requests, open an issue at:
+https://github.com/krzky/gp-pc-boost/issues
