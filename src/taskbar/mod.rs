@@ -1492,13 +1492,14 @@ unsafe fn rebuild_monitors_safe() {
             }
         }
 
+        let init_dock_sensor_y = dock_sensor_y(spec.rect, &snap.cfg);
         let hwnd_sensor = CreateWindowExW(
             ex,
             scls.as_ptr(),
             null(),
             WS_POPUP,
             spec.rect.left,
-            spec.rect.top,
+            init_dock_sensor_y,
             (spec.rect.right - spec.rect.left).max(1),
             3,
             null_mut(),
@@ -1510,13 +1511,14 @@ unsafe fn rebuild_monitors_safe() {
             SetLayeredWindowAttributes(hwnd_sensor, 0, 1, LWA_ALPHA);
         }
 
+        let init_status_sensor_y = status_sensor_y(spec.rect, &snap.cfg);
         let hwnd_status_sensor = CreateWindowExW(
             ex,
             scls.as_ptr(),
             null(),
             WS_POPUP,
             spec.rect.left,
-            spec.rect.bottom - 4,
+            init_status_sensor_y,
             (spec.rect.right - spec.rect.left).max(1),
             4,
             null_mut(),
@@ -1566,18 +1568,22 @@ unsafe fn rebuild_monitors_safe() {
             tc_x_spring: SpringVal::new(init_tc_x),
             paints: 0,
         };
-        if snap.cfg.autohide && !mw.hwnd_sensor.is_null() {
+        // Always position BOTH edge sensors for the active layout (even while Settings popup keeps bars visible!)
+        // so switching between Win12Split and Win12SplitReversed NEVER leaves a sensor stranded on the opposite edge.
+        if !mw.hwnd_sensor.is_null() {
             position_sensor(&mw, &snap.cfg);
-            if dock_start_hidden {
+            if snap.cfg.autohide && dock_start_hidden {
                 sensors_to_show.push(mw.hwnd_sensor);
             }
         }
         if !dock_start_hidden && !mw.hwnd_dock.is_null() {
             bars_to_show.push(mw.hwnd_dock);
         }
+        if !mw.hwnd_status_sensor.is_null() {
+            position_status_sensor(&mw, &snap.cfg);
+        }
         if status_split_auto {
             if !mw.hwnd_status_sensor.is_null() {
-                position_status_sensor(&mw, &snap.cfg);
                 sensors_to_show.push(mw.hwnd_status_sensor);
             }
         } else if !dock_start_hidden || snap.cfg.layout.is_split() {
@@ -3994,6 +4000,8 @@ unsafe fn step_vsync_springs_safe() {
         hide_status: bool,
         rearm_dock_sensor: bool,
         rearm_status_sensor: bool,
+        dock_sensor_y: i32,
+        status_sensor_y: i32,
     }
     struct FlyStep {
         hwnd: HWND,
@@ -4082,6 +4090,8 @@ unsafe fn step_vsync_springs_safe() {
                     hide_status,
                     rearm_dock_sensor,
                     rearm_status_sensor,
+                    dock_sensor_y: dock_sensor_y(m.spec.rect, &st.cfg),
+                    status_sensor_y: status_sensor_y(m.spec.rect, &st.cfg),
                 });
             }
         }
@@ -4306,10 +4316,26 @@ unsafe fn step_vsync_springs_safe() {
             }
         }
         if stp.rearm_dock_sensor && !stp.dock_sensor.is_null() {
-            ShowWindow(stp.dock_sensor, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                stp.dock_sensor,
+                HWND_TOPMOST,
+                stp.rect.left,
+                stp.dock_sensor_y,
+                (stp.rect.right - stp.rect.left).max(1),
+                3,
+                SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW,
+            );
         }
         if stp.rearm_status_sensor && !stp.status_sensor.is_null() {
-            ShowWindow(stp.status_sensor, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                stp.status_sensor,
+                HWND_TOPMOST,
+                stp.rect.left,
+                stp.status_sensor_y,
+                (stp.rect.right - stp.rect.left).max(1),
+                4,
+                SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW,
+            );
         }
     }
 
@@ -4424,12 +4450,24 @@ unsafe fn write_smoke_report() {
     let _ = std::fs::write(path, report);
 }
 
-unsafe fn position_sensor(m: &MonWindows, cfg: &Config) {
-    let y = if cfg.effective_dock_edge() == DockEdge::Bottom {
-        m.spec.rect.bottom - 3
+fn dock_sensor_y(mon_rect: RECT, cfg: &Config) -> i32 {
+    if cfg.effective_dock_edge() == DockEdge::Bottom {
+        mon_rect.bottom - 3
     } else {
-        m.spec.rect.top
-    };
+        mon_rect.top
+    }
+}
+
+fn status_sensor_y(mon_rect: RECT, cfg: &Config) -> i32 {
+    if cfg.effective_dock_edge() == DockEdge::Bottom {
+        mon_rect.top
+    } else {
+        mon_rect.bottom - 4
+    }
+}
+
+unsafe fn position_sensor(m: &MonWindows, cfg: &Config) {
+    let y = dock_sensor_y(m.spec.rect, cfg);
     SetWindowPos(
         m.hwnd_sensor,
         HWND_TOPMOST,
@@ -4442,11 +4480,7 @@ unsafe fn position_sensor(m: &MonWindows, cfg: &Config) {
 }
 
 unsafe fn position_status_sensor(m: &MonWindows, cfg: &Config) {
-    let y = if cfg.effective_dock_edge() == DockEdge::Bottom {
-        m.spec.rect.top
-    } else {
-        m.spec.rect.bottom - 4
-    };
+    let y = status_sensor_y(m.spec.rect, cfg);
     SetWindowPos(
         m.hwnd_status_sensor,
         HWND_TOPMOST,
@@ -5058,6 +5092,9 @@ unsafe fn sync_fullscreen_state_safe() {
         restore_status: bool,
         rearm_dock_sensor: HWND,
         rearm_status_sensor: HWND,
+        rect: RECT,
+        dock_sensor_y: i32,
+        status_sensor_y: i32,
     }
 
     let mut primary_fs_changed = false;
@@ -5149,6 +5186,9 @@ unsafe fn sync_fullscreen_state_safe() {
                     restore_status,
                     rearm_dock_sensor,
                     rearm_status_sensor,
+                    rect: m.spec.rect,
+                    dock_sensor_y: dock_sensor_y(m.spec.rect, &st.cfg),
+                    status_sensor_y: status_sensor_y(m.spec.rect, &st.cfg),
                 });
             }
         }
@@ -5195,10 +5235,26 @@ unsafe fn sync_fullscreen_state_safe() {
     }
     for lr in leave_list {
         if !lr.rearm_dock_sensor.is_null() {
-            ShowWindow(lr.rearm_dock_sensor, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                lr.rearm_dock_sensor,
+                HWND_TOPMOST,
+                lr.rect.left,
+                lr.dock_sensor_y,
+                (lr.rect.right - lr.rect.left).max(1),
+                3,
+                SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW,
+            );
         }
         if !lr.rearm_status_sensor.is_null() {
-            ShowWindow(lr.rearm_status_sensor, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                lr.rearm_status_sensor,
+                HWND_TOPMOST,
+                lr.rect.left,
+                lr.status_sensor_y,
+                (lr.rect.right - lr.rect.left).max(1),
+                4,
+                SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW,
+            );
         }
         if lr.restore_dock {
             present_bar_safe(lr.idx, SurfaceKind::Dock);
@@ -7525,5 +7581,29 @@ mod gaming_tests {
         assert!(is_windows_shell_flyout_exe(r"C:\Windows\SystemApps\ShellExperienceHost\ShellExperienceHost.exe"));
         assert!(is_windows_shell_flyout_exe(r"C:\Windows\SystemApps\SearchHost\SearchHost.exe"));
         assert!(!is_windows_shell_flyout_exe(r"C:\Games\Tekken8\Polaris-Win64-Shipping.exe"));
+    }
+
+    #[test]
+    fn sensors_match_edges_for_all_four_layouts() {
+        const MON: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let mut cfg = Config::default();
+
+        // Win12Split: Dock Top (y=0), Status Bottom (y=1076)
+        cfg.set_layout(LayoutMode::Win12Split);
+        assert_eq!(dock_sensor_y(MON, &cfg), 0);
+        assert_eq!(status_sensor_y(MON, &cfg), 1076);
+
+        // Win12SplitReversed: Dock Bottom (y=1077), Status Top (y=0)
+        cfg.set_layout(LayoutMode::Win12SplitReversed);
+        assert_eq!(dock_sensor_y(MON, &cfg), 1077);
+        assert_eq!(status_sensor_y(MON, &cfg), 0);
+
+        // UnifiedTop: Bar Top (y=0)
+        cfg.set_layout(LayoutMode::UnifiedTop);
+        assert_eq!(dock_sensor_y(MON, &cfg), 0);
+
+        // UnifiedBottom: Bar Bottom (y=1077)
+        cfg.set_layout(LayoutMode::UnifiedBottom);
+        assert_eq!(dock_sensor_y(MON, &cfg), 1077);
     }
 }
