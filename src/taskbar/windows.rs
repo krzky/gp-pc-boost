@@ -1539,6 +1539,7 @@ pub enum TaskbarMenuCmd {
     WindowsTaskbarSettings,
     RefreshPins,
     OpenBoostUi,
+    OpenLicenses,
     RestoreStock,
 }
 
@@ -1637,6 +1638,7 @@ pub unsafe fn show_taskbar_context_menu(
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 8, wide("Refresh Pinned Apps & Tray Icons").as_ptr());
     AppendMenuW(menu, MF_STRING, 9, wide("Open GP PC Boost UI").as_ptr());
+    AppendMenuW(menu, MF_STRING, 14, wide("About & Open Source Licenses...").as_ptr());
     AppendMenuW(menu, MF_STRING, 10, wide("Restore Stock Windows Taskbar").as_ptr());
 
     SetForegroundWindow(owner);
@@ -1657,6 +1659,7 @@ pub unsafe fn show_taskbar_context_menu(
         11 => TaskbarMenuCmd::TogglePreviews,
         12 => TaskbarMenuCmd::ToggleClockSeconds,
         13 => TaskbarMenuCmd::ToggleGamingMode,
+        14 => TaskbarMenuCmd::OpenLicenses,
         20 => TaskbarMenuCmd::SetDockSize(DockSize::Compact),
         21 => TaskbarMenuCmd::SetDockSize(DockSize::Small),
         22 => TaskbarMenuCmd::SetDockSize(DockSize::Standard),

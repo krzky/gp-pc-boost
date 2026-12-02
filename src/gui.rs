@@ -125,6 +125,8 @@ const ID_TOOL_TASKMGR: usize = 60;
 const ID_TOOL_WIZTREE: usize = 61;
 const ID_TOOL_SETTINGS: usize = 62;
 const ID_TOOL_REPORT: usize = 63;
+const ID_ABOUT_OPEN_LIC: usize = 64;
+const ID_ABOUT_GITHUB: usize = 65;
 const ID_STARTUP_ROW_BASE: usize = 3000;
 
 type Box4 = [f32; 4];
@@ -172,8 +174,8 @@ struct AppState {
     purge_tasks: bool,
     purge_onedrive: bool,
     clean_checked: Vec<bool>,
-    scroll: [f32; 5],
-    max_scroll: [f32; 5],
+    scroll: [f32; 6],
+    max_scroll: [f32; 6],
     hover_id: usize,
     hits: Vec<Hit>,
 }
@@ -197,8 +199,8 @@ impl AppState {
             purge_tasks: true,
             purge_onedrive: false,
             clean_checked: vec![],
-            scroll: [0.0; 5],
-            max_scroll: [0.0; 5],
+            scroll: [0.0; 6],
+            max_scroll: [0.0; 6],
             hover_id: 0,
             hits: vec![],
         }
@@ -655,6 +657,7 @@ unsafe fn paint_window(hwnd: HWND, ui: &Ui) {
         ("Bloatware & Purge".to_string(), format!("{bloat_count}")),
         ("Disk & Caches".to_string(), human(clean_total)),
         ("Startup & Tools".to_string(), format!("{startup_en}")),
+        ("About & Licenses".to_string(), "MIT".to_string()),
     ];
 
     let tab_top = if is_admin { 120.0 } else { 154.0 };
@@ -705,7 +708,8 @@ unsafe fn paint_window(hwnd: HWND, ui: &Ui) {
         1 => "WinRust Stock-Component Replacement",
         2 => "Windows Bloatware & Purge Manager",
         3 => "Storage Health & Cache Cleaner",
-        _ => "Startup Apps & Standalone WinRust Tools",
+        4 => "Startup Apps & Standalone WinRust Tools",
+        _ => "About GP PC Boost & Open Source Licenses",
     };
     ui.text(head_title, [CONTENT_X, 14.0, CONTENT_R - 120.0, 42.0], 17.5, 700, TEXT, DT_LEFT | DT_SINGLELINE);
     ui.text(
@@ -731,6 +735,96 @@ unsafe fn paint_window(hwnd: HWND, ui: &Ui) {
     );
 
     let mut max_scroll = 0.0f32;
+    if tab == 5 {
+        let hdr_b = [CONTENT_X, CONTENT_TOP, CONTENT_R, CONTENT_TOP + 104.0];
+        ui.round(hdr_b, 10.0, CARD, BORDER);
+        ui.text(
+            "GP PC Boost v0.1.4  ·  Copyright (c) 2026 krzky. All Rights Reserved.",
+            [CONTENT_X + 16.0, CONTENT_TOP + 12.0, CONTENT_R - 16.0, CONTENT_TOP + 34.0],
+            13.5,
+            700,
+            TEXT,
+            DT_LEFT | DT_SINGLELINE,
+        );
+        ui.text(
+            "Source-Available for personal, non-commercial use. Commercialization, resale & redistribution prohibited. Contributions welcome via GitHub Issues & PRs.",
+            [CONTENT_X + 16.0, CONTENT_TOP + 35.0, CONTENT_R - 16.0, CONTENT_TOP + 54.0],
+            11.0,
+            400,
+            DIM,
+            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        let b1 = [CONTENT_X + 16.0, CONTENT_TOP + 62.0, CONTENT_X + 226.0, CONTENT_TOP + 92.0];
+        draw_button(ui, b1, "Open Full Notices (.txt)", ACCENT, ACCENT, ON_ACCENT, hover_id == ID_ABOUT_OPEN_LIC);
+        push_hit(ID_ABOUT_OPEN_LIC, b1);
+
+        let b2 = [CONTENT_X + 238.0, CONTENT_TOP + 62.0, CONTENT_X + 436.0, CONTENT_TOP + 92.0];
+        draw_button(ui, b2, "GitHub: krzky/gp-pc-boost", CARD_ALT, BORDER, TEXT, hover_id == ID_ABOUT_GITHUB);
+        push_hit(ID_ABOUT_GITHUB, b2);
+
+        let list_top = CONTENT_TOP + 116.0;
+        let list_bot = CONTENT_BOT;
+        ui.round([CONTENT_X, list_top, CONTENT_R, list_bot], 10.0, CARD_ALT, BORDER);
+        ui.text(
+            "Open Source & Third-Party Notices (scroll to read full verbatim MIT / Apache-2.0 texts)",
+            [CONTENT_X + 14.0, list_top + 10.0, CONTENT_R - 14.0, list_top + 30.0],
+            11.5,
+            700,
+            ACCENT,
+            DT_LEFT | DT_SINGLELINE,
+        );
+        let text_top = list_top + 34.0;
+        let text_bot = list_bot - 10.0;
+        let lines: Vec<&str> = crate::THIRD_PARTY_LICENSES.lines().collect();
+        let line_h = 17.5f32;
+        let view_h = (text_bot - text_top).max(1.0);
+        max_scroll = (lines.len() as f32 * line_h + 12.0 - view_h).max(0.0);
+        let sc_y = clamp_scroll(scroll[5], max_scroll);
+
+        let clip = CreateRectRgn(
+            ui.px(CONTENT_X + 8.0),
+            ui.px(text_top),
+            ui.px(CONTENT_R - 8.0),
+            ui.px(text_bot),
+        );
+        SelectClipRgn(ui.dc, clip);
+        for (i, raw_line) in lines.iter().enumerate() {
+            let y = text_top + i as f32 * line_h - sc_y;
+            if y + line_h < text_top || y > text_bot {
+                continue;
+            }
+            let trimmed = raw_line.trim_start();
+            if trimmed == "```text" || trimmed == "```" || trimmed == "---" {
+                continue;
+            }
+            let (disp, sz, weight, col) = if let Some(h) = trimmed.strip_prefix("## ") {
+                (h, 12.5, 700, TEXT)
+            } else if let Some(h) = trimmed.strip_prefix("# ") {
+                (h, 13.5, 700, TEXT)
+            } else if trimmed.starts_with("Copyright ") || trimmed == "MIT License" {
+                (trimmed, 11.2, 700, TEXT)
+            } else {
+                (*raw_line, 10.8, 400, DIM)
+            };
+            ui.text(
+                disp,
+                [CONTENT_X + 16.0, y, CONTENT_R - 16.0, y + line_h],
+                sz,
+                weight,
+                col,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+        }
+        SelectClipRgn(ui.dc, null_mut());
+        DeleteObject(clip);
+
+        let mut st = state().lock().unwrap();
+        st.max_scroll[5] = max_scroll;
+        st.scroll[5] = clamp_scroll(st.scroll[5], max_scroll);
+        st.hits = hits;
+        return;
+    }
+
     let Some((
         d_admin,
         d_cpus,
@@ -1146,7 +1240,7 @@ unsafe fn paint_window(hwnd: HWND, ui: &Ui) {
 }
 
 fn handle_click(hwnd: HWND, id: usize) {
-    if (ID_TAB_BASE..ID_TAB_BASE + 5).contains(&id) {
+    if (ID_TAB_BASE..ID_TAB_BASE + 6).contains(&id) {
         let mut st = state().lock().unwrap();
         st.tab = id - ID_TAB_BASE;
         unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -1419,6 +1513,18 @@ fn handle_click(hwnd: HWND, id: usize) {
         ID_TOOL_SETTINGS => {
             let _ = run_launch("settings", &[]);
         }
+        ID_ABOUT_OPEN_LIC => {
+            if let Ok(p) = crate::open_embedded_licenses_viewer() {
+                let mut st = state().lock().unwrap();
+                st.status = format!("Opened full license notices: {}", p.display());
+                unsafe { InvalidateRect(hwnd, null(), 0) };
+            }
+        }
+        ID_ABOUT_GITHUB => {
+            let verb = wide("open");
+            let url = wide("https://github.com/krzky/gp-pc-boost");
+            unsafe { ShellExecuteW(hwnd, verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+        }
         _ if (ID_REP_ROW_BASE..ID_REP_ROW_BASE + 8).contains(&id) => {
             let idx = id - ID_REP_ROW_BASE;
             let mut st = state().lock().unwrap();
@@ -1527,7 +1633,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
             let delta = ((wp >> 16) as i16) as f32;
             let mut st = state().lock().unwrap();
             let t = st.tab;
-            if t < 5 {
+            if t < 6 {
                 let next = st.scroll[t] - (delta / 120.0) * 42.0;
                 st.scroll[t] = clamp_scroll(next, st.max_scroll[t]);
                 InvalidateRect(hwnd, null(), 0);

@@ -400,6 +400,10 @@ pub fn run() {
             restore_system();
             return;
         }
+        if env::args().any(|a| a == "--licenses" || a == "--license" || a == "--about") {
+            let _ = crate::open_embedded_licenses_viewer();
+            return;
+        }
         let smoke_test = env::args().any(|a| a == "--smoke-test");
 
         let mutex_name = if smoke_test { "Local\\gp-taskbar-smoke" } else { "Local\\gp-taskbar-single" };
@@ -4568,6 +4572,9 @@ unsafe fn run_taskbar_context_menu_safe(owner: HWND, mon_idx: usize, anchor_rect
             broadcast_taskbar_created();
         }
         TaskbarMenuCmd::OpenBoostUi => launch_boost_ui(),
+        TaskbarMenuCmd::OpenLicenses => {
+            let _ = crate::open_embedded_licenses_viewer();
+        }
         TaskbarMenuCmd::RestoreStock => {
             if !rehide_host.is_null() {
                 PostMessageW(rehide_host, WM_CLOSE, 0, 0);

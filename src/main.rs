@@ -43,6 +43,7 @@ fn print_help() {
     println!("  gp-pc-boost tools list            Check WinRust, Goose, and rust-anything availability");
     println!("  gp-pc-boost tools launch <name>   Launch safe standalone WinRust tool (taskmgr|wiztree|settings|rs-du)");
     println!("  gp-pc-boost tools profile [cmd]   Show rust-anything workflow to accelerate slow scripts");
+    println!("  gp-pc-boost licenses              Display project license and verbatim third-party MIT notices");
 }
 
 fn launch_ui() -> i32 {
@@ -68,6 +69,12 @@ fn main() {
     let code = match args[0].as_str() {
         "-h" | "--help" | "help" => {
             print_help();
+            0
+        }
+        "licenses" | "--licenses" | "license" | "--license" => {
+            println!("{}", gp_pc_boost::PROJECT_LICENSE);
+            println!("\n================================================================================\n");
+            println!("{}", gp_pc_boost::THIRD_PARTY_LICENSES);
             0
         }
         "ui" | "gui" => launch_ui(),
