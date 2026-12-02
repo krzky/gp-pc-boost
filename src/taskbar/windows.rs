@@ -3,7 +3,8 @@
 use crate::taskbar::{
     config::DockSize,
     icons::{
-        find_windowsapps_root, msix_manifest_info, parse_lnk_info, resolve_msix_packages,
+        expand_env_vars, find_windowsapps_root, msix_manifest_info, package_family_from_full,
+        parse_lnk_info, resolve_msix_packages,
     },
 };
 use std::{
@@ -91,8 +92,10 @@ pub struct PinnedApp {
     pub key: String,
     pub lnk_path: Option<String>,
     pub aumid: Option<String>,
-    pub package_root: Option<String>, // lowercase WindowsApps root for matching live windows
-    pub target_exe: String,           // lowercase target exe for Win32 .lnk pins
+    pub package_root: Option<String>,   // lowercase WindowsApps root for matching live windows
+    pub package_family: Option<String>, // lowercase MSIX PackageFamilyName (survives app version updates)
+    pub target_exe: String,             // normalized lowercase target exe for Win32 .lnk pins
+    pub target_args: String,            // lowercase shortcut arguments (Squirrel --processStart, PWA --app-id)
     pub icon_path: String,
     pub label: String,
 }
@@ -190,17 +193,277 @@ fn looks_like_aumid(s: &str) -> Option<(String, String)> {
     Some((fam.to_string(), app_id.to_string()))
 }
 
+/// Normalizes a Windows executable path for reliable pin-to-window matching:
+/// trims quotes/whitespace, expands `%ENV%` vars, strips `,icon_index` and `\\?\`,
+/// converts `/` to `\`, collapses duplicate slashes, and lowercases.
+pub fn normalize_exe_path(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches('"').trim().to_string();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.contains('%') {
+        s = expand_env_vars(&s);
+    }
+    // Strip trailing ",0" icon index suffix (e.g. "%windir%\explorer.exe,0")
+    if let Some((before, after)) = s.rsplit_once(',')
+        && !after.is_empty()
+        && after.trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit())
+    {
+        s = before.trim().trim_matches('"').to_string();
+    }
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        s = stripped.to_string();
+    }
+    let mut out = s.replace('/', "\\").to_ascii_lowercase();
+    while out.contains(r"\\") && !out.starts_with(r"\\") {
+        out = out.replace(r"\\", r"\");
+    }
+    out
+}
+
+/// Extracts lowercase MSIX `PackageFamilyName` directly from a path inside `WindowsApps\<PackageFullName>\...`
+/// without needing filesystem ACL access to `AppxManifest.xml`.
+fn msix_family_from_path(path: &str) -> Option<String> {
+    let norm = normalize_exe_path(path);
+    let idx = norm.find(r"\windowsapps\")?;
+    let after = &norm[idx + r"\windowsapps\".len()..];
+    let pkg_full = after.split('\\').next()?;
+    package_family_from_full(pkg_full).map(|f| f.to_ascii_lowercase())
+}
+
+fn exe_filename(norm_path: &str) -> &str {
+    norm_path.rsplit('\\').next().unwrap_or(norm_path)
+}
+
+fn exe_parent_dir(norm_path: &str) -> Option<&str> {
+    let (dir, _) = norm_path.rsplit_once('\\')?;
+    if dir.is_empty() { None } else { Some(dir) }
+}
+
+fn is_non_unique_host_exe(fname: &str) -> bool {
+    matches!(
+        fname,
+        "" | "applicationframehost.exe"
+            | "javaw.exe"
+            | "java.exe"
+            | "pythonw.exe"
+            | "python.exe"
+            | "mmc.exe"
+            | "dllhost.exe"
+            | "rundll32.exe"
+            | "msiexec.exe"
+            | "conhost.exe"
+            | "update.exe"
+            | "chrome_proxy.exe"
+            | "msedge_proxy.exe"
+            | "brave_proxy.exe"
+    )
+}
+
+fn is_chromium_browser_exe(fname: &str) -> bool {
+    matches!(
+        fname,
+        "chrome.exe" | "msedge.exe" | "brave.exe" | "gpro.exe" | "whale.exe" | "opera.exe" | "vivaldi.exe" | "chromium.exe"
+    )
+}
+
+fn is_pwa_pin(p: &PinnedApp) -> bool {
+    let fname = exe_filename(&p.target_exe);
+    fname.ends_with("_proxy.exe") || p.target_args.contains("--app-id=")
+}
+
+fn pwa_title_matches_label(win_title: &str, pin_label: &str) -> bool {
+    let t = win_title.trim().to_ascii_lowercase();
+    let l = pin_label.trim().to_ascii_lowercase();
+    if t.is_empty() || l.is_empty() {
+        return false;
+    }
+    // Strip leading notification counters like "(3) WhatsApp" -> "whatsapp"
+    let stripped = if t.starts_with('(') {
+        if let Some((_, rest)) = t.split_once(')') {
+            rest.trim()
+        } else {
+            t.as_str()
+        }
+    } else {
+        t.as_str()
+    };
+    if stripped == l || stripped.starts_with(&l) || stripped.ends_with(&l) {
+        return true;
+    }
+    // Handle "WhatsApp Web" pin matching window titled "WhatsApp" or "(2) WhatsApp"
+    if let Some(base) = l.strip_suffix(" web").map(str::trim)
+        && base.len() >= 4
+        && (stripped == base || stripped.starts_with(&format!("{base} ")) || stripped.starts_with(&format!("{base} -")))
+    {
+        return true;
+    }
+    false
+}
+
+/// Extracts `--processstart <exe>` target filename from Squirrel launcher arguments (e.g. Discord/Slack).
+fn squirrel_process_start_exe(args_lower: &str) -> Option<&str> {
+    let idx = args_lower.find("--processstart")?;
+    let rest = args_lower[idx + "--processstart".len()..].trim_start_matches([' ', '=']);
+    let tok = rest.split_whitespace().next()?.trim_matches('"');
+    let fname = exe_filename(tok);
+    if fname.ends_with(".exe") { Some(fname) } else { None }
+}
+
+/// Matches a running window `(exe, win_title)` to its pinned taskbar slot so running apps
+/// ALWAYS light up their pinned icon instead of spawning a duplicate icon on the right!
+pub fn match_window_to_pin(pins: &[PinnedApp], exe: &str, win_title: &str) -> Option<usize> {
+    let exe_norm = normalize_exe_path(exe);
+    if exe_norm.is_empty() {
+        return None;
+    }
+    let fname = exe_filename(&exe_norm);
+    let exe_family = msix_family_from_path(&exe_norm);
+
+    // Tier 0: Chromium PWA shortcuts (e.g. `WhatsApp Web.lnk` via `chrome_proxy.exe --app-id=...`)
+    // matched before the generic browser pin so PWAs group under their own pinned icon!
+    if is_chromium_browser_exe(fname) && !win_title.is_empty() {
+        if let Some(i) = pins
+            .iter()
+            .position(|p| is_pwa_pin(p) && pwa_title_matches_label(win_title, &p.label))
+        {
+            return Some(i);
+        }
+    }
+
+    // Tier 1: Exact normalized executable path match
+    if let Some(i) = pins
+        .iter()
+        .position(|p| !p.target_exe.is_empty() && !is_pwa_pin(p) && p.target_exe == exe_norm)
+    {
+        return Some(i);
+    }
+
+    // Tier 2: MSIX package root OR PackageFamilyName match (survives MSIX version upgrades!)
+    if let Some(i) = pins.iter().position(|p| {
+        p.package_root
+            .as_deref()
+            .is_some_and(|root| !root.is_empty() && exe_norm.starts_with(root))
+            || (exe_family.is_some() && p.package_family == exe_family)
+    }) {
+        return Some(i);
+    }
+
+    // Tier 3: Squirrel / Electron versioned subdirectory match
+    // (e.g. pin `...\Discord\Discord.exe` or `...\Discord\Update.exe --processStart Discord.exe`
+    //  matching running `...\Discord\app-1.0.9xxx\Discord.exe`)
+    if let Some(i) = pins.iter().position(|p| {
+        if p.target_exe.is_empty() || is_pwa_pin(p) {
+            return false;
+        }
+        let Some(pdir) = exe_parent_dir(&p.target_exe) else {
+            return false;
+        };
+        let pdir_prefix = format!("{pdir}\\");
+        if !exe_norm.starts_with(&pdir_prefix) {
+            return false;
+        }
+        let pfname = exe_filename(&p.target_exe);
+        if pfname == fname {
+            return true;
+        }
+        if pfname == "update.exe" {
+            if let Some(ps) = squirrel_process_start_exe(&p.target_args) {
+                return ps == fname;
+            }
+            let dir_name = exe_filename(pdir);
+            let stem = fname.strip_suffix(".exe").unwrap_or(fname);
+            return !dir_name.is_empty() && dir_name == stem;
+        }
+        false
+    }) {
+        return Some(i);
+    }
+
+    // Tier 4: Unique non-generic executable filename match (handles moved/junction/short paths
+    // or Squirrel launchers whose running exe lives in another versioned folder without ambiguity)
+    if !is_non_unique_host_exe(fname) {
+        let mut matched: Option<usize> = None;
+        let mut count = 0usize;
+        for (i, p) in pins.iter().enumerate() {
+            if is_pwa_pin(p) {
+                continue;
+            }
+            let pfname = exe_filename(&p.target_exe);
+            let is_match = pfname == fname
+                || (pfname == "update.exe" && squirrel_process_start_exe(&p.target_args) == Some(fname));
+            if is_match {
+                matched = Some(i);
+                count += 1;
+            }
+        }
+        if count == 1 {
+            return matched;
+        }
+    }
+
+    None
+}
+
 fn make_lnk_pin(path: &Path) -> PinnedApp {
     let label = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let lnk_str = path.to_string_lossy().into_owned();
-    let target_exe = fs::read(path)
-        .ok()
-        .and_then(|b| parse_lnk_info(&b))
-        .and_then(|info| info.target_exe)
-        .map(|s| s.to_ascii_lowercase())
+    let lnk_info = fs::read(path).ok().and_then(|b| parse_lnk_info(&b));
+
+    let mut target_exe = lnk_info
+        .as_ref()
+        .and_then(|info| info.target_exe.as_deref())
+        .map(normalize_exe_path)
         .unwrap_or_default();
+
+    // Fallback 1: resolve WorkingDir / shortcut dir + RelPath when LinkInfo was omitted
+    if target_exe.is_empty()
+        && let Some(ref info) = lnk_info
+        && let Some(ref rel) = info.rel_path
+    {
+        let base_dir = info
+            .working_dir
+            .as_deref()
+            .map(PathBuf::from)
+            .or_else(|| path.parent().map(Path::to_path_buf));
+        if let Some(dir) = base_dir {
+            let joined = dir.join(rel);
+            let cand = normalize_exe_path(&joined.to_string_lossy());
+            if cand.ends_with(".exe") {
+                target_exe = cand;
+            }
+        }
+    }
+
+    // Fallback 2: explicit .exe in IconLocation (fixes `File Explorer.lnk` -> `%windir%\explorer.exe,0`!)
+    if target_exe.is_empty()
+        && let Some(ref info) = lnk_info
+        && let Some(ref icon_loc) = info.icon_location
+    {
+        let cand = normalize_exe_path(icon_loc);
+        if cand.ends_with(".exe") {
+            target_exe = cand;
+        }
+    }
+
+    // Fallback 3: Shell GUID File Explorer shortcut
+    if target_exe.is_empty() && label.eq_ignore_ascii_case("file explorer") {
+        target_exe = normalize_exe_path(r"%windir%\explorer.exe");
+    }
+
+    let target_args = lnk_info
+        .as_ref()
+        .and_then(|info| info.arguments.as_deref())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
     let package_root = if !target_exe.is_empty() {
-        find_windowsapps_root(&target_exe).map(|p| p.to_string_lossy().to_ascii_lowercase())
+        find_windowsapps_root(&target_exe).map(|p| normalize_exe_path(&p.to_string_lossy()))
+    } else {
+        None
+    };
+    let package_family = if !target_exe.is_empty() {
+        msix_family_from_path(&target_exe)
     } else {
         None
     };
@@ -209,7 +472,9 @@ fn make_lnk_pin(path: &Path) -> PinnedApp {
         lnk_path: Some(lnk_str.clone()),
         aumid: None,
         package_root,
+        package_family,
         target_exe,
+        target_args,
         icon_path: lnk_str,
         label,
     }
@@ -276,8 +541,10 @@ pub fn load_pins() -> Vec<PinnedApp> {
                             key,
                             lnk_path: None,
                             aumid: Some(aumid),
-                            package_root: Some(root.to_string_lossy().to_ascii_lowercase()),
+                            package_root: Some(normalize_exe_path(&root.to_string_lossy())),
+                            package_family: Some(fam_low),
                             target_exe: String::new(),
+                            target_args: String::new(),
                             icon_path,
                             label,
                         });
@@ -310,12 +577,23 @@ pub fn load_pins() -> Vec<PinnedApp> {
         if hidden.contains(key) || !seen_keys.insert(key.to_string()) {
             continue;
         }
-        let target_exe = if path.to_ascii_lowercase().ends_with(".exe") {
-            path.to_ascii_lowercase()
+        let path_low = path.to_ascii_lowercase();
+        let (target_exe, target_args) = if path_low.ends_with(".lnk") {
+            let parsed = make_lnk_pin(Path::new(path));
+            (parsed.target_exe, parsed.target_args)
+        } else if path_low.ends_with(".exe") {
+            (normalize_exe_path(path), String::new())
+        } else if let Some(rest) = key.strip_prefix("exe:") {
+            (normalize_exe_path(rest), String::new())
         } else {
-            String::new()
+            (String::new(), String::new())
         };
-        let package_root = find_windowsapps_root(path).map(|p| p.to_string_lossy().to_ascii_lowercase());
+        let package_root = find_windowsapps_root(path)
+            .or_else(|| find_windowsapps_root(&target_exe))
+            .map(|p| normalize_exe_path(&p.to_string_lossy()));
+        let package_family = msix_family_from_path(path)
+            .or_else(|| msix_family_from_path(&target_exe))
+            .or_else(|| key.strip_prefix("msix:").and_then(msix_family_from_path));
         let icon_path = package_root
             .as_deref()
             .and_then(|r| msix_manifest_info(Path::new(r), None))
@@ -327,7 +605,9 @@ pub fn load_pins() -> Vec<PinnedApp> {
             lnk_path: Some(path.to_string()),
             aumid: None,
             package_root,
+            package_family,
             target_exe,
+            target_args,
             icon_path,
             label: label.to_string(),
         });
@@ -461,7 +741,7 @@ pub unsafe fn process_exe_path(pid: u32) -> String {
         let mut buf = [0u16; 520];
         let mut len = buf.len() as u32;
         if QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) != 0 {
-            exe = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            exe = normalize_exe_path(&String::from_utf16_lossy(&buf[..len as usize]));
         }
         CloseHandle(proc);
     }
@@ -620,16 +900,8 @@ impl WindowTracker {
         let mut loose = Vec::<(HWND, String)>::new();
         for w in raw_wins {
             let exe = self.exe_of(w);
-            let pin_idx = if !exe.is_empty() {
-                pins.iter().position(|p| {
-                    (!p.target_exe.is_empty() && p.target_exe == exe)
-                        || p.package_root
-                            .as_deref()
-                            .is_some_and(|root| !root.is_empty() && exe.starts_with(root))
-                })
-            } else {
-                None
-            };
+            let title = window_title(w);
+            let pin_idx = match_window_to_pin(pins, &exe, &title);
             let wmon = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) as isize;
             match pin_idx {
                 Some(i) => {
@@ -1451,5 +1723,55 @@ mod tests {
         assert!(!is_taskbar_eligible_window(true, false, WS_EX_APPWINDOW, 2, true));
         assert!(!is_taskbar_eligible_window(false, false, WS_EX_APPWINDOW, 0, true));
         assert!(!is_taskbar_eligible_window(true, false, WS_EX_APPWINDOW, 0, false));
+    }
+
+    #[test]
+    fn pin_matcher_aligns_explorer_squirrel_pwa_msix_and_distinct_exes() {
+        let mk = |label: &str, target: &str, args: &str, root: Option<&str>, fam: Option<&str>| PinnedApp {
+            key: format!("pin:{label}"),
+            lnk_path: Some(format!("{label}.lnk")),
+            aumid: fam.map(|f| format!("{f}!App")),
+            package_root: root.map(normalize_exe_path),
+            package_family: fam.map(|f| f.to_ascii_lowercase()),
+            target_exe: normalize_exe_path(target),
+            target_args: args.to_ascii_lowercase(),
+            icon_path: String::new(),
+            label: label.to_string(),
+        };
+        let pins = vec![
+            mk("File Explorer", r"C:\Windows\explorer.exe,0", "", None, None),
+            mk("Discord", r"C:\Users\GemaPro\AppData\Local\Discord\Discord.exe", "", None, None),
+            mk("GP Browser", r"C:\Program Files\GP Browser\Application\Gpro.exe", "", None, None),
+            mk("WhatsApp Web", r"D:\Project\GPBrowser\chrome_proxy.exe", "--profile-directory=Default --app-id=abc", None, None),
+            mk("Claude", "", "", Some(r"C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__pzs8sxrjxfjjc"), Some("Claude_pzs8sxrjxfjjc")),
+            mk("RouterOS management tool", r"D:\WinBox\WinBox.exe", "", None, None),
+            mk("RouterOS management tool (2)", r"F:\Downloads\winbox64 (2).exe", "", None, None),
+        ];
+
+        // File Explorer matches its pin (via icon_location normalized path)
+        assert_eq!(match_window_to_pin(&pins, r"C:\Windows\explorer.exe", "Downloads"), Some(0));
+        // Discord running inside versioned Squirrel `app-1.0.9182` matches `Discord.lnk`
+        assert_eq!(
+            match_window_to_pin(&pins, r"C:\Users\GemaPro\AppData\Local\Discord\app-1.0.9182\Discord.exe", "Discord"),
+            Some(1)
+        );
+        // Normal GP Browser window matches `GP Browser.lnk` (including \\?\ extended path)
+        assert_eq!(
+            match_window_to_pin(&pins, r"\\?\C:\Program Files\GP Browser\Application\Gpro.exe", "GitHub - GP Browser"),
+            Some(2)
+        );
+        // WhatsApp Web PWA window matches `WhatsApp Web.lnk` instead of duplicating or hijacking GP Browser
+        assert_eq!(
+            match_window_to_pin(&pins, r"C:\Program Files\GP Browser\Application\Gpro.exe", "(2) WhatsApp"),
+            Some(3)
+        );
+        // MSIX app after version bump still matches its pinned slot via package_family
+        assert_eq!(
+            match_window_to_pin(&pins, r"C:\Program Files\WindowsApps\Claude_1.2.5.0_x64__pzs8sxrjxfjjc\app\Claude.exe", "Claude"),
+            Some(4)
+        );
+        // Two distinct WinBox pins match their exact respective icons
+        assert_eq!(match_window_to_pin(&pins, r"D:\WinBox\WinBox.exe", "WinBox"), Some(5));
+        assert_eq!(match_window_to_pin(&pins, r"F:\Downloads\winbox64 (2).exe", "WinBox"), Some(6));
     }
 }

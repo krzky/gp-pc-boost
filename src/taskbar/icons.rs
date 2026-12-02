@@ -160,11 +160,15 @@ fn wide(s: &str) -> Vec<u16> {
 #[derive(Clone, Debug, Default)]
 pub struct LnkInfo {
     pub target_exe: Option<String>,
+    pub rel_path: Option<String>,
+    pub working_dir: Option<String>,
+    pub arguments: Option<String>,
     pub icon_location: Option<String>,
     pub icon_index: i32,
 }
 
-/// Pure-Rust MS-SHLLINK reader extracting both target path and explicit IconLocation/IconIndex.
+/// Pure-Rust MS-SHLLINK reader extracting target path (including CommonPathSuffix &
+/// EnvironmentVariableDataBlock), RelPath, WorkingDir, Arguments, and IconLocation/IconIndex.
 pub fn parse_lnk_info(bytes: &[u8]) -> Option<LnkInfo> {
     if bytes.len() < 76 {
         return None;
@@ -178,6 +182,9 @@ pub fn parse_lnk_info(bytes: &[u8]) -> Option<LnkInfo> {
     let mut off = 76usize;
     let mut info_out = LnkInfo {
         target_exe: None,
+        rel_path: None,
+        working_dir: None,
+        arguments: None,
         icon_location: None,
         icon_index,
     };
@@ -199,20 +206,42 @@ pub fn parse_lnk_info(bytes: &[u8]) -> Option<LnkInfo> {
             let hdr_sz = u32::from_le_bytes(info[4..8].try_into().ok()?) as usize;
             let info_flags = u32::from_le_bytes(info[8..12].try_into().ok()?);
             if (info_flags & 0x01) != 0 {
-                if hdr_sz >= 0x24 && info.len() >= 32 {
+                if hdr_sz >= 0x24 && info.len() >= 36 {
                     let u_off = u32::from_le_bytes(info[28..32].try_into().ok()?) as usize;
-                    if let Some(s) = read_utf16_nul(info, u_off)
-                        && !s.is_empty()
+                    let s_off = u32::from_le_bytes(info[32..36].try_into().ok()?) as usize;
+                    if u_off >= hdr_sz
+                        && let Some(mut base) = read_utf16_nul(info, u_off)
+                        && !base.is_empty()
                     {
-                        info_out.target_exe = Some(s);
+                        if s_off >= hdr_sz
+                            && let Some(suf) = read_utf16_nul(info, s_off)
+                            && !suf.is_empty()
+                        {
+                            if !base.ends_with('\\') && !suf.starts_with('\\') {
+                                base.push('\\');
+                            }
+                            base.push_str(&suf);
+                        }
+                        info_out.target_exe = Some(base);
                     }
                 }
                 if info_out.target_exe.is_none() {
                     let a_off = u32::from_le_bytes(info[16..20].try_into().ok()?) as usize;
-                    if let Some(s) = read_ascii_nul(info, a_off)
-                        && !s.is_empty()
+                    let s_off = u32::from_le_bytes(info[24..28].try_into().ok()?) as usize;
+                    if a_off >= hdr_sz
+                        && let Some(mut base) = read_ascii_nul(info, a_off)
+                        && !base.is_empty()
                     {
-                        info_out.target_exe = Some(s);
+                        if s_off >= hdr_sz
+                            && let Some(suf) = read_ascii_nul(info, s_off)
+                            && !suf.is_empty()
+                        {
+                            if !base.ends_with('\\') && !suf.starts_with('\\') {
+                                base.push('\\');
+                            }
+                            base.push_str(&suf);
+                        }
+                        info_out.target_exe = Some(base);
                     }
                 }
             }
@@ -233,7 +262,7 @@ pub fn parse_lnk_info(bytes: &[u8]) -> Option<LnkInfo> {
             if off + byte_len > bytes.len() {
                 break;
             }
-            if bit == 0x40 {
+            if matches!(bit, 0x08 | 0x10 | 0x20 | 0x40) {
                 let s = if is_unicode {
                     let u: Vec<u16> = bytes[off..off + byte_len]
                         .chunks_exact(2)
@@ -245,10 +274,38 @@ pub fn parse_lnk_info(bytes: &[u8]) -> Option<LnkInfo> {
                 };
                 let trimmed = s.trim();
                 if !trimmed.is_empty() {
-                    info_out.icon_location = Some(expand_env_vars(trimmed));
+                    let expanded = expand_env_vars(trimmed);
+                    match bit {
+                        0x08 => info_out.rel_path = Some(expanded),
+                        0x10 => info_out.working_dir = Some(expanded),
+                        0x20 => info_out.arguments = Some(trimmed.to_string()),
+                        0x40 => info_out.icon_location = Some(expanded),
+                        _ => {}
+                    }
                 }
             }
             off += byte_len;
+        }
+    }
+
+    // ExtraData blocks: EnvironmentVariableDataBlock (0xA0000001) provides target when LinkInfo is absent
+    if info_out.target_exe.is_none() {
+        while off + 8 <= bytes.len() {
+            let blk_sz = u32::from_le_bytes(bytes[off..off + 4].try_into().ok()?) as usize;
+            if blk_sz < 4 || off + blk_sz > bytes.len() {
+                break;
+            }
+            let sig = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().ok()?);
+            if sig == 0xA000_0001 && blk_sz >= 788 {
+                let target = read_utf16_nul(&bytes[off..off + blk_sz], 268)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| read_ascii_nul(&bytes[off..off + blk_sz], 8).filter(|s| !s.is_empty()));
+                if let Some(t) = target {
+                    info_out.target_exe = Some(expand_env_vars(&t));
+                    break;
+                }
+            }
+            off += blk_sz;
         }
     }
     Some(info_out)
